@@ -30,6 +30,27 @@ export function isOverdue(loan: DatedLoan, today: string): boolean {
   return loan.status === "approved" && loan.endDate < today;
 }
 
+/**
+ * Can an approved loan still be called off? Only until its start date has
+ * begun anywhere on Earth, which is the server's rule (loans.cancel). So this
+ * takes the furthest-ahead date (useLatestToday), not the viewer's own: in
+ * the last hours before the start date the card still reads "Starts ...",
+ * but the server would refuse, and the button should not be offered.
+ *
+ * This only decides whether to draw the button. The server decides whether
+ * the cancellation happens.
+ */
+export function canCancelBooking(
+  loan: DatedLoan,
+  latestToday: string | null,
+): boolean {
+  return (
+    loan.status === "approved" &&
+    latestToday !== null &&
+    loan.startDate > latestToday
+  );
+}
+
 const PHASE_ORDER: Record<LoanPhase, number> = {
   waiting: 0,
   active: 1,

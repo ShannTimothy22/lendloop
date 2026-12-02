@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { byUrgency, isOverdue, loanPhase, type DatedLoan } from "./loanPhase";
+import {
+  byUrgency,
+  canCancelBooking,
+  isOverdue,
+  loanPhase,
+  type DatedLoan,
+} from "./loanPhase";
 
 const TODAY = "2026-06-15";
 
@@ -45,6 +51,38 @@ describe("loanPhase", () => {
       const closed = loan(status, "2026-06-08", "2026-06-10");
       expect(loanPhase(closed, TODAY)).toBe("closed");
       expect(isOverdue(closed, TODAY)).toBe(false);
+    },
+  );
+});
+
+describe("canCancelBooking", () => {
+  // The date the server goes by: the furthest-ahead time zone's today.
+  const LATEST = "2026-06-16";
+
+  test("an approved loan can be cancelled while its start date has not begun anywhere", () => {
+    expect(
+      canCancelBooking(loan("approved", "2026-06-17", "2026-06-18"), LATEST),
+    ).toBe(true);
+  });
+
+  test("not once the start date has begun somewhere, even if it is still upcoming for the viewer", () => {
+    const startsTomorrowHere = loan("approved", "2026-06-16", "2026-06-18");
+    expect(loanPhase(startsTomorrowHere, TODAY)).toBe("upcoming");
+    expect(canCancelBooking(startsTomorrowHere, LATEST)).toBe(false);
+  });
+
+  test("not while the date is unknown (prerender)", () => {
+    expect(
+      canCancelBooking(loan("approved", "2026-06-17", "2026-06-18"), null),
+    ).toBe(false);
+  });
+
+  test.each(["requested", "declined", "cancelled", "returned"] as const)(
+    "a %s loan is not a booking",
+    (status) => {
+      expect(
+        canCancelBooking(loan(status, "2026-06-20", "2026-06-22"), LATEST),
+      ).toBe(false);
     },
   );
 });

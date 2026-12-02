@@ -5,7 +5,12 @@ import { formatDay, formatRange } from "@/lib/days";
 import { LOAN_STATUS, type LoanStatus } from "@/lib/loanLabels";
 import { isOverdue, loanPhase } from "@/lib/loanPhase";
 
-export { byUrgency, isOverdue, loanPhase } from "@/lib/loanPhase";
+export {
+  byUrgency,
+  canCancelBooking,
+  isOverdue,
+  loanPhase,
+} from "@/lib/loanPhase";
 
 /**
  * One loan, as shown in My requests, Incoming and the admin list. The people

@@ -10,8 +10,14 @@ import { ConfirmDialog } from "@/components/ui/Dialog";
 import { EmptyState, LoadingRows, PageHeading } from "@/components/ui/States";
 import { formatDay, formatRange } from "@/lib/days";
 import { useAsyncAction } from "@/lib/useAsyncAction";
-import { useToday } from "@/lib/useToday";
-import { LoanCard, byUrgency, isOverdue, loanPhase } from "./LoanCard";
+import { useLatestToday, useToday } from "@/lib/useToday";
+import {
+  LoanCard,
+  byUrgency,
+  canCancelBooking,
+  isOverdue,
+  loanPhase,
+} from "./LoanCard";
 
 export type IncomingLoan = FunctionReturnType<
   typeof api.loans.incoming
@@ -57,7 +63,11 @@ export function IncomingList({
   );
 }
 
-function noteFor(loan: IncomingLoan, today: string): string | undefined {
+function noteFor(
+  loan: IncomingLoan,
+  today: string,
+  canCancel: boolean,
+): string | undefined {
   if (loan.status === "requested") {
     return `${loan.borrowerName} is waiting for your answer.`;
   }
@@ -65,7 +75,10 @@ function noteFor(loan: IncomingLoan, today: string): string | undefined {
     return `Due back on ${formatDay(loan.endDate)}. Nobody else can book this tool until you mark it returned.`;
   }
   if (loanPhase(loan, today) === "upcoming") {
-    return `Booked by ${loan.borrowerName} for ${formatRange(loan.startDate, loan.endDate)}.`;
+    const booked = `Booked by ${loan.borrowerName} for ${formatRange(loan.startDate, loan.endDate)}.`;
+    return canCancel
+      ? booked
+      : `${booked} It is too close to the start to cancel here.`;
   }
   if (loan.status === "approved") {
     return `With ${loan.borrowerName} until ${formatDay(loan.endDate)}. Mark it returned once you have it back.`;
@@ -77,13 +90,17 @@ function IncomingRow({ loan, today }: { loan: IncomingLoan; today: string }) {
   const approveLoan = useMutation(api.loans.approve);
   const declineLoan = useMutation(api.loans.decline);
   const markReturned = useMutation(api.loans.markReturned);
+  const cancelLoan = useMutation(api.loans.cancel);
   // One action at a time per row; its error (for example "already booked for
   // some of those days" on approve) is shown on the row.
   const action = useAsyncAction();
   const decline = useAsyncAction();
   const returned = useAsyncAction();
+  const cancel = useAsyncAction();
   const [confirming, setConfirming] = useState(false);
   const [confirmingReturn, setConfirmingReturn] = useState(false);
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const canCancelThisBooking = canCancelBooking(loan, useLatestToday());
   const busy = action.pending !== null || decline.pending !== null;
   const args = { loanId: loan._id };
 
@@ -95,7 +112,7 @@ function IncomingRow({ loan, today }: { loan: IncomingLoan; today: string }) {
       endDate={loan.endDate}
       status={loan.status}
       today={today}
-      note={noteFor(loan, today)}
+      note={noteFor(loan, today, canCancelThisBooking)}
       error={action.error}
     >
       {loan.status === "requested" && (
@@ -131,6 +148,39 @@ function IncomingRow({ loan, today }: { loan: IncomingLoan; today: string }) {
           >
             {loan.borrowerName} will be told no. A declined request can&apos;t
             be reopened; they would have to ask again.
+          </ConfirmDialog>
+        </>
+      )}
+      {/* An approved booking can be called off until it starts. After that
+          the tool is out, and the only way to close the loan is "Mark as
+          returned" below. The server draws the same line (loans.cancel
+          answers CONFLICT once the loan has started), so the two buttons
+          never apply to the same loan at the same time. */}
+      {canCancelThisBooking && (
+        <>
+          <Button
+            variant="danger"
+            onClick={() => {
+              cancel.clearError();
+              setConfirmingCancel(true);
+            }}
+          >
+            Cancel booking
+          </Button>
+          <ConfirmDialog
+            open={confirmingCancel}
+            title="Cancel this booking?"
+            confirmLabel="Cancel booking"
+            pendingLabel="Cancelling…"
+            pending={cancel.pending !== null}
+            error={cancel.error}
+            onCancel={() => setConfirmingCancel(false)}
+            onConfirm={() => cancel.run("cancel", () => cancelLoan(args))}
+          >
+            {loan.borrowerName} is counting on{" "}
+            {loan.toolName ? `“${loan.toolName}”` : "the tool"} for{" "}
+            {formatRange(loan.startDate, loan.endDate)}. This can&apos;t be
+            undone; they would have to ask again.
           </ConfirmDialog>
         </>
       )}

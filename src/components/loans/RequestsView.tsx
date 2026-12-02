@@ -9,10 +9,16 @@ import { useUserQuery } from "@/components/CurrentUserProvider";
 import { Button, buttonClass } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/Dialog";
 import { EmptyState, LoadingRows, PageHeading } from "@/components/ui/States";
-import { formatDay } from "@/lib/days";
+import { formatDay, formatRange } from "@/lib/days";
 import { useAsyncAction } from "@/lib/useAsyncAction";
-import { useToday } from "@/lib/useToday";
-import { LoanCard, byUrgency, isOverdue, loanPhase } from "./LoanCard";
+import { useLatestToday, useToday } from "@/lib/useToday";
+import {
+  LoanCard,
+  byUrgency,
+  canCancelBooking,
+  isOverdue,
+  loanPhase,
+} from "./LoanCard";
 
 export type MyRequest = FunctionReturnType<
   typeof api.loans.myRequests
@@ -80,7 +86,11 @@ export function RequestsList({
   );
 }
 
-function noteFor(request: MyRequest, today: string): string {
+function noteFor(
+  request: MyRequest,
+  today: string,
+  canCancel: boolean,
+): string {
   switch (request.status) {
     case "requested":
       return `Waiting for ${request.ownerName} to answer.`;
@@ -90,9 +100,13 @@ function noteFor(request: MyRequest, today: string): string {
       }
       // Approved is not the same as "you have it": before the start date it
       // is a booking.
-      return loanPhase(request, today) === "upcoming"
-        ? `Starts ${formatDay(request.startDate)}. Arrange pickup with ${request.ownerName}.`
-        : `With you until ${formatDay(request.endDate)}. Return it to ${request.ownerName} by then.`;
+      if (loanPhase(request, today) === "upcoming") {
+        const starts = `Starts ${formatDay(request.startDate)}. Arrange pickup with ${request.ownerName}.`;
+        return canCancel
+          ? starts
+          : `${starts} It is too close to the start to cancel here.`;
+      }
+      return `With you until ${formatDay(request.endDate)}. Return it to ${request.ownerName} by then.`;
     case "declined":
       return `${request.ownerName} declined this request.`;
     case "cancelled":
@@ -106,6 +120,9 @@ function RequestRow({ request, today }: { request: MyRequest; today: string }) {
   const cancelLoan = useMutation(api.loans.cancel);
   const cancel = useAsyncAction();
   const [confirming, setConfirming] = useState(false);
+  const isBooking = request.status === "approved";
+  const canCancelThisBooking = canCancelBooking(request, useLatestToday());
+  const what = isBooking ? "booking" : "request";
 
   return (
     <LoanCard
@@ -115,11 +132,13 @@ function RequestRow({ request, today }: { request: MyRequest; today: string }) {
       endDate={request.endDate}
       status={request.status}
       today={today}
-      note={noteFor(request, today)}
+      note={noteFor(request, today, canCancelThisBooking)}
     >
-      {/* Offered only while pending. The server enforces the same rule: a
-          request that is no longer pending cannot be cancelled. */}
-      {request.status === "requested" && (
+      {/* Offered while pending, and for an approved booking until it starts.
+          The server enforces both: loans.cancel refuses a loan that has
+          started (CONFLICT) or is closed (INVALID_STATE), whatever is drawn
+          here. */}
+      {(request.status === "requested" || canCancelThisBooking) && (
         <>
           <Button
             variant="danger"
@@ -128,12 +147,12 @@ function RequestRow({ request, today }: { request: MyRequest; today: string }) {
               setConfirming(true);
             }}
           >
-            Cancel request
+            Cancel {what}
           </Button>
           <ConfirmDialog
             open={confirming}
-            title="Cancel this request?"
-            confirmLabel="Cancel request"
+            title={`Cancel this ${what}?`}
+            confirmLabel={`Cancel ${what}`}
             pendingLabel="Cancelling…"
             pending={cancel.pending !== null}
             error={cancel.error}
@@ -142,8 +161,19 @@ function RequestRow({ request, today }: { request: MyRequest; today: string }) {
               cancel.run("cancel", () => cancelLoan({ loanId: request._id }))
             }
           >
-            {request.ownerName} will no longer see it as waiting for an answer.
-            You can always send a new request.
+            {isBooking ? (
+              <>
+                {request.ownerName} approved this for{" "}
+                {formatRange(request.startDate, request.endDate)}. If you
+                cancel, those days are open to other neighbors again. This
+                can&apos;t be undone; you would have to ask again.
+              </>
+            ) : (
+              <>
+                {request.ownerName} will no longer see it as waiting for an
+                answer. You can always send a new request.
+              </>
+            )}
           </ConfirmDialog>
         </>
       )}

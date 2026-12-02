@@ -78,12 +78,11 @@ export const store = identityMutation({
     // rather than with one we cannot vouch for. If a stored email later stops
     // being verified, the patch below removes it.
     //
-    // TODO(n8n-step): "no email on file" must never fail silently. When a
-    // notification or reminder has no verified email to send to, the dispatch
-    // code must record an automationEvents row with status "skipped" and
-    // reason "NO_VERIFIED_EMAIL" instead of dropping it (see the note in
-    // convex/schema.ts). Until then the only signal is the header warning in
-    // src/components/AuthControls.tsx.
+    // "No email on file" never fails silently: when a notification has no
+    // verified email to go to, convex/notifications.ts records an
+    // automationEvents row with status "skipped" and reason
+    // "NO_VERIFIED_EMAIL" instead of dropping it. The user also sees a
+    // warning in the header (src/components/AuthControls.tsx).
     const email =
       identity.emailVerified === true
         ? claimString(identity.email)

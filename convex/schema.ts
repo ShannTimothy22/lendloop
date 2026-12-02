@@ -41,6 +41,21 @@ export const loanActorValidator = v.union(
   v.literal("admin"),
 );
 
+/** What happened to a loan that someone is told about. */
+export const automationEventTypeValidator = v.union(
+  v.literal("request_created"),
+  v.literal("request_approved"),
+  v.literal("request_declined"),
+  v.literal("request_cancelled"),
+  v.literal("loan_returned"),
+);
+
+export const automationStatusValidator = v.union(
+  v.literal("sent"),
+  v.literal("failed"),
+  v.literal("skipped"),
+);
+
 export default defineSchema({
   users: defineTable({
     // `iss` + `sub` of the Clerk JWT. This is the only link between a signed-in
@@ -103,11 +118,29 @@ export default defineSchema({
     .index("by_owner", ["ownerId"])
     .index("by_status", ["status"]),
 
-  // automationEvents is added together with the n8n workflows.
+  // What the automation did, or failed to do, for a loan: one row per thing
+  // that should have happened. Its purpose is that nothing fails silently. A
+  // notification that could not be delivered is "failed", one that was
+  // deliberately not sent is "skipped", and both say why.
   //
-  // TODO(n8n-step): automationEvents needs a status that includes "skipped"
-  // plus a machine-readable reason, starting with "NO_VERIFIED_EMAIL" for a
-  // recipient whose users row has no email. A notification that cannot be
-  // delivered is recorded as skipped, never silently dropped, so it shows up
-  // in the loan's automation activity and to admins.
+  // It is a log about delivery, not a copy of the message: no names, no
+  // emails and no payload are stored here.
+  automationEvents: defineTable({
+    loanId: v.id("loans"),
+    type: automationEventTypeValidator,
+    status: automationStatusValidator,
+    // Machine-readable, e.g. "NO_VERIFIED_EMAIL", "HTTP_503". Absent on sent.
+    reason: v.optional(v.string()),
+    // One row per key. Convex has no unique constraint, so uniqueness is
+    // enforced by automationEvents.record, the only writer, which looks the
+    // key up through the index and updates the row if it exists. Inside a
+    // mutation that check-then-write is atomic.
+    idempotencyKey: v.string(),
+    // How many delivery attempts this row reflects.
+    attempts: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_key", ["idempotencyKey"])
+    .index("by_loan", ["loanId"]),
 });

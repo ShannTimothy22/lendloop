@@ -8,11 +8,14 @@
  * @module
  */
 
+import type * as automationEvents from "../automationEvents.js";
 import type * as dates from "../dates.js";
 import type * as functions from "../functions.js";
+import type * as hmac from "../hmac.js";
 import type * as limits from "../limits.js";
 import type * as loanStatus from "../loanStatus.js";
 import type * as loans from "../loans.js";
+import type * as notifications from "../notifications.js";
 import type * as tools from "../tools.js";
 import type * as users from "../users.js";
 import type * as views from "../views.js";
@@ -24,11 +27,14 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  automationEvents: typeof automationEvents;
   dates: typeof dates;
   functions: typeof functions;
+  hmac: typeof hmac;
   limits: typeof limits;
   loanStatus: typeof loanStatus;
   loans: typeof loans;
+  notifications: typeof notifications;
   tools: typeof tools;
   users: typeof users;
   views: typeof views;

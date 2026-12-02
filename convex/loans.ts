@@ -21,6 +21,7 @@ import {
   canTransition,
   transitionLoan,
 } from "./loanStatus";
+import { scheduleLoanNotification } from "./notifications";
 import { loanStatusValidator } from "./schema";
 import { displayName, toolsById, usersById } from "./views";
 
@@ -164,10 +165,16 @@ export const request = userMutation({
       status: "requested",
     });
 
-    // TODO(n8n-step): notify the owner that a request was created. This is the
-    // one notification that does not come from a status change, so it is
-    // scheduled here rather than in transitionLoan (same webhook, same
-    // "skipped / NO_VERIFIED_EMAIL" rule).
+    // Tell the owner. This is the one notification that does not come from a
+    // status change, so it is queued here rather than in transitionLoan. The
+    // actor is "borrower" because the caller just became this loan's
+    // borrower; it is not read from the arguments.
+    await scheduleLoanNotification(ctx, {
+      loanId,
+      type: "request_created",
+      actedBy: "borrower",
+      toolName: tool.name,
+    });
     return loanId;
   },
 });

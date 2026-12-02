@@ -10,6 +10,11 @@
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { fail } from "./functions";
+import {
+  REMOVED_TOOL_NAME,
+  notificationTypeFor,
+  scheduleLoanNotification,
+} from "./notifications";
 
 export type LoanStatus = Doc<"loans">["status"];
 
@@ -78,12 +83,21 @@ export async function transitionLoan(
     ...(to === "cancelled" ? { cancelledBy: actor } : {}),
   });
 
-  // TODO(n8n-step): the single hook for the request-notification workflow.
-  // Schedule the signed webhook here (ctx.scheduler.runAfter(0, ...)) with
-  // { loanId, from: loan.status, to }, so every status change notifies the
-  // right party and no mutation can forget to. The same code resolves the
-  // recipient and, when their users row has no verified email, records an
-  // automationEvents row with status "skipped" and reason "NO_VERIFIED_EMAIL"
-  // instead of calling n8n. (The initial "requested" notification is the one
-  // case that does not pass through here; loans.request has its own note.)
+  // The single hook for the request-notification workflow: because every
+  // status change passes through here, every one is announced and no mutation
+  // can forget to. This only queues the work (see convex/notifications.ts);
+  // sending happens after this mutation has committed and cannot undo it.
+  // The one notification that does not come through here is "request
+  // created", which loans.request queues itself.
+  const type = notificationTypeFor(to);
+  if (type !== null) {
+    // Read now: an admin removal deletes the tool later in the same mutation.
+    const tool = await ctx.db.get("tools", loan.toolId);
+    await scheduleLoanNotification(ctx, {
+      loanId: loan._id,
+      type,
+      actedBy: actor,
+      toolName: tool?.name ?? REMOVED_TOOL_NAME,
+    });
+  }
 }

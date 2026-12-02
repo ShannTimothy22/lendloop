@@ -44,10 +44,10 @@ const statusOf = (t: ReturnType<typeof setup>, loanId: Id<"loans">) =>
   t.run(async (ctx) => (await ctx.db.get("loans", loanId))?.status);
 
 describe("the transition table is exactly the specified one", () => {
-  test("requested -> approved | declined | cancelled; approved -> returned", () => {
+  test("requested -> approved | declined | cancelled; approved -> returned | cancelled", () => {
     expect(LOAN_TRANSITIONS).toEqual({
       requested: ["approved", "declined", "cancelled"],
-      approved: ["returned"],
+      approved: ["returned", "cancelled"],
       declined: [],
       cancelled: [],
       returned: [],
@@ -55,9 +55,18 @@ describe("the transition table is exactly the specified one", () => {
   });
 });
 
-// Every one of the 25 from/to pairs is exercised against a real row: the 4
-// allowed ones must change the status, the other 21 must throw INVALID_STATE
-// and leave the row untouched.
+// Every one of the 25 from/to pairs is exercised against a real row: the 5
+// allowed ones must change the status, the other 20 must throw INVALID_STATE
+// and leave the row untouched. The expected outcome of each pair is spelled
+// out here rather than read from LOAN_TRANSITIONS, so widening the table by
+// accident fails this test as well as the one above.
+const ALLOWED = new Set([
+  "requested -> approved",
+  "requested -> declined",
+  "requested -> cancelled",
+  "approved -> returned",
+  "approved -> cancelled",
+]);
 describe.each(STATUSES)("transitionLoan from %s", (from) => {
   test.each(STATUSES)(`${from} -> %s`, async (to) => {
     const t = setup();
@@ -67,7 +76,7 @@ describe.each(STATUSES)("transitionLoan from %s", (from) => {
       await transitionLoan(ctx, loan!, to);
     });
 
-    if (LOAN_TRANSITIONS[from].includes(to)) {
+    if (ALLOWED.has(`${from} -> ${to}`)) {
       await attempt;
       expect(await statusOf(t, loanId)).toBe(to);
     } else {

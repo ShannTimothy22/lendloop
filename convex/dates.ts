@@ -57,6 +57,17 @@ export function latestToday(nowMs: number): string {
   return dayOfTimestamp(nowMs + 14 * 60 * 60 * 1000);
 }
 
+/**
+ * Has this day begun anywhere on Earth yet? This is THE definition of "the
+ * loan has started" (called with its start date). Two rules hang on it and
+ * must never disagree, so both call this one function: a loan can be marked
+ * returned only once it has started, and an approved loan can be cancelled
+ * only until then.
+ */
+export function dayHasBegun(day: string, nowMs: number): boolean {
+  return day <= latestToday(nowMs);
+}
+
 type DayRange = { startDate: string; endDate: string };
 
 /** Both ranges are inclusive, so sharing a single day counts as overlapping. */

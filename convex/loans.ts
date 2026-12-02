@@ -2,16 +2,16 @@ import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import {
+  dayHasBegun,
   dayNumber,
   earliestToday,
-  latestToday,
   rangesOverlap,
 } from "./dates";
 import {
   adminQuery,
   fail,
-  requireLoanBorrower,
   requireLoanOwner,
+  requireLoanParty,
   userMutation,
   userQuery,
 } from "./functions";
@@ -209,15 +209,47 @@ export const decline = userMutation({
 });
 
 /**
- * Borrower withdraws their own request. "Only while requested" is not
- * re-implemented here: the transition table has no approved -> cancelled, so
- * transitionLoan rejects it.
+ * Call a loan off. Who may do it depends on where the loan stands:
+ *
+ *   requested  the borrower only (withdrawing their own request). The owner's
+ *              way of saying no is `decline`, which is recorded differently.
+ *   approved   the borrower or the owner, and only before the loan has
+ *              started. Until then it is a booking and either side can back
+ *              out; the days become free for others at once, because
+ *              availability is derived from approved loans.
+ *
+ * Once the loan has started the tool is with the borrower, and the only way
+ * to close the loan is the owner confirming it came back (markReturned).
+ * Letting either party "cancel" at that point would end the obligation, and
+ * the overdue block on the tool, without the tool being returned.
+ *
+ * "Started" is dayHasBegun(startDate), the same function markReturned uses,
+ * so at any moment an approved loan can be either cancelled or returned,
+ * never both and never neither.
+ *
+ * Order of the checks: who you are comes first (an outsider is told
+ * FORBIDDEN, never the loan's state), then the date, then the state machine.
  */
 export const cancel = userMutation({
   args: { loanId: v.id("loans") },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const loan = await requireLoanBorrower(ctx, args.loanId);
+    const { loan, party } = await requireLoanParty(ctx, args.loanId);
+    if (loan.status === "requested" && party !== "borrower") {
+      fail(
+        "FORBIDDEN",
+        "Only the person who made this request can withdraw it. As the owner, decline it instead.",
+      );
+    }
+    if (
+      loan.status === "approved" &&
+      dayHasBegun(loan.startDate, Date.now())
+    ) {
+      fail(
+        "CONFLICT",
+        `This loan has already started (on ${loan.startDate}), so it can no longer be cancelled. It ends when the owner marks the tool as returned.`,
+      );
+    }
     await transitionLoan(ctx, loan, "cancelled");
     return null;
   },
@@ -232,8 +264,9 @@ export const cancel = userMutation({
  * It is refused before the loan's start date: a tool that has not gone out
  * cannot have come back, and "returned" is final. The UI hides the button
  * until then, but that only keeps honest users from a dead end; this check is
- * what stops the call. "Started" uses latestToday, so it is refused only
- * while the start date has not begun in any time zone.
+ * what stops the call. "Started" is dayHasBegun(startDate): it is refused
+ * only while the start date has not begun in any time zone. Until that
+ * moment the way out of an approved loan is `cancel`.
  */
 export const markReturned = userMutation({
   args: { loanId: v.id("loans") },
@@ -244,7 +277,7 @@ export const markReturned = userMutation({
     // the wrong status still reports INVALID_STATE (as with approve).
     if (
       canTransition(loan.status, "returned") &&
-      loan.startDate > latestToday(Date.now())
+      !dayHasBegun(loan.startDate, Date.now())
     ) {
       fail(
         "CONFLICT",

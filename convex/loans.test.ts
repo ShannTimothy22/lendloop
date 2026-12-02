@@ -192,7 +192,7 @@ describe("who may change a loan", () => {
     },
   );
 
-  test("only the borrower can cancel: not the owner, a stranger or an admin", async () => {
+  test("only the borrower can cancel a pending request: not the owner, a stranger or an admin", async () => {
     const { t, alice, carol, dana, loanId } = await pendingLoan();
 
     for (const notBorrower of [alice, carol, dana]) {
@@ -287,7 +287,9 @@ describe("illegal transitions through the public mutations throw INVALID_STATE",
     ["requested -> returned", [], "markReturned"],
     ["approved -> approved", ["approve"], "approve"],
     ["approved -> declined", ["approve"], "decline"],
-    ["approved -> cancelled", ["approve"], "cancel"],
+    // approved -> cancelled is a legal transition since bookings can be
+    // called off before they start; its rules (who, and until when) are in
+    // cancelApproved.test.ts.
     ["declined -> approved", ["decline"], "approve"],
     ["declined -> declined", ["decline"], "decline"],
     ["declined -> cancelled", ["decline"], "cancel"],

@@ -159,19 +159,31 @@ export async function requireLoanOwner(
   return loan;
 }
 
-/** Loads a loan and checks the caller is its BORROWER. Used for cancel. */
-export async function requireLoanBorrower(
+/**
+ * Loads a loan and checks the caller is one of its two PARTIES: the borrower
+ * or the owner of the lent tool. Returns which one, because the two do not
+ * always have the same rights (see loans.cancel). Used for cancel.
+ *
+ * Both ids on the loan were written by the server when the request was
+ * created, and the caller is ctx.user, so nothing the client sends decides
+ * who counts as a party. Admins are not let through, for the same reason as
+ * in requireLoanOwner: overseeing loans is not the same as deciding them.
+ */
+export async function requireLoanParty(
   ctx: AnyCtx & { user: Doc<"users"> },
   loanId: Id<"loans">,
-): Promise<Doc<"loans">> {
+): Promise<{ loan: Doc<"loans">; party: "borrower" | "owner" }> {
   const loan = await ctx.db.get("loans", loanId);
   if (loan === null) {
     fail("NOT_FOUND", "Loan not found.");
   }
-  if (loan.borrowerId !== ctx.user._id) {
-    fail("FORBIDDEN", "Only the person who made this request can do this.");
+  if (loan.borrowerId === ctx.user._id) {
+    return { loan, party: "borrower" };
   }
-  return loan;
+  if (loan.ownerId === ctx.user._id) {
+    return { loan, party: "owner" };
+  }
+  fail("FORBIDDEN", "Only the borrower or the tool's owner can do this.");
 }
 
 // ---------------------------------------------------------------------------

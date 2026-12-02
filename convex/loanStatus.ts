@@ -16,10 +16,15 @@ export type LoanStatus = Doc<"loans">["status"];
 /**
  * Every allowed status change. Anything not listed is illegal.
  * declined, cancelled and returned are final: nothing leads out of them.
+ *
+ * approved -> cancelled exists so a booking can be called off before the tool
+ * changes hands. The table only says the change is possible; that it is
+ * limited to the two parties and to the time before the start date is checked
+ * in loans.cancel.
  */
 export const LOAN_TRANSITIONS: Record<LoanStatus, readonly LoanStatus[]> = {
   requested: ["approved", "declined", "cancelled"],
-  approved: ["returned"],
+  approved: ["returned", "cancelled"],
   declined: [],
   cancelled: [],
   returned: [],
@@ -37,7 +42,7 @@ export function canTransition(from: LoanStatus, to: LoanStatus): boolean {
  *
  * This checks only the state machine. WHO may make the change is checked by
  * the calling mutation before it gets here (requireLoanOwner /
- * requireLoanBorrower in convex/functions.ts).
+ * requireLoanParty in convex/functions.ts).
  *
  * The check and the write happen in the same Convex mutation, which is a
  * serializable transaction: if two requests try to change the same loan at

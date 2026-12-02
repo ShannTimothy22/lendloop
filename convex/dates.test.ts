@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vitest";
 import {
+  dayHasBegun,
   dayNumber,
   dayOfTimestamp,
   earliestToday,
+  latestToday,
   rangesOverlap,
 } from "./dates";
 
@@ -38,6 +40,21 @@ describe("earliestToday", () => {
     // By 12:00 UTC the 14th is over everywhere.
     expect(earliestToday(Date.UTC(2026, 5, 15, 12))).toBe("2026-06-15");
     expect(dayOfTimestamp(Date.UTC(2026, 5, 15, 8))).toBe("2026-06-15");
+  });
+});
+
+describe("latestToday and dayHasBegun", () => {
+  test("latestToday is the day in the earliest time zone (UTC+14)", () => {
+    // 2026-06-19 09:59 UTC is still the 19th even in UTC+14.
+    expect(latestToday(Date.UTC(2026, 5, 19, 9, 59))).toBe("2026-06-19");
+    // At 10:00 UTC the 20th begins there.
+    expect(latestToday(Date.UTC(2026, 5, 19, 10))).toBe("2026-06-20");
+  });
+
+  test("a day has begun once it has started in any time zone, and stays begun", () => {
+    expect(dayHasBegun("2026-06-20", Date.UTC(2026, 5, 19, 9, 59))).toBe(false);
+    expect(dayHasBegun("2026-06-20", Date.UTC(2026, 5, 19, 10))).toBe(true);
+    expect(dayHasBegun("2026-06-20", Date.UTC(2026, 5, 25, 12))).toBe(true);
   });
 });
 

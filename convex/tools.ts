@@ -271,14 +271,35 @@ function openLoans(
 }
 
 /**
- * Trims and size-checks the free-text fields of a tool. Validators check
- * types; this adds the limits. It runs on the server, for create and update
- * alike, because the client's form validation can be bypassed.
+ * At least one character that is neither a separator (Unicode Z*: every kind
+ * of space) nor a control, format or unassigned character (C*: zero-width
+ * characters, direction marks, control codes). Such characters are fine
+ * INSIDE a name, where emoji and some scripts need them; they just cannot be
+ * all of it. This is not a complete defence against blank-looking names (a
+ * few visible-category characters render as nothing); those are left to
+ * moderation, i.e. an admin removing the listing.
+ */
+const HAS_VISIBLE_CHARACTER = /[^\p{Z}\p{C}]/u;
+
+/**
+ * Trims and checks the free-text fields of a tool. Validators check types;
+ * this adds the limits. It runs on the server, for create and update alike,
+ * because the client's form validation can be bypassed.
+ *
+ * The text itself is stored exactly as sent (after trimming): no escaping
+ * and no stripping of markup. It is plain text, and making it safe to show
+ * is the job of whatever renders it (React escapes it; an HTML email would
+ * have to as well). Lengths are counted in UTF-16 units, the same as the
+ * form's maxLength, so the two always agree.
  */
 function cleanToolText(args: { name: string; description: string }) {
   const name = args.name.trim();
   const description = args.description.trim();
-  if (name.length < 1 || name.length > TOOL_NAME_MAX) {
+  // The name must have something to look at. trim() only removes whitespace;
+  // zero-width spaces, joiners, direction marks and control characters are
+  // not whitespace, so a name made only of them would pass a length check
+  // and appear as a blank entry on the board and the public page.
+  if (!HAS_VISIBLE_CHARACTER.test(name) || name.length > TOOL_NAME_MAX) {
     fail(
       "INVALID_INPUT",
       `Name must be between 1 and ${TOOL_NAME_MAX} characters.`,

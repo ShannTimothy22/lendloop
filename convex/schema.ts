@@ -30,6 +30,17 @@ export const loanStatusValidator = v.union(
   v.literal("returned"),
 );
 
+/**
+ * In what capacity someone acted on a loan. Never an argument of a public
+ * function: each mutation works it out from who is calling (see
+ * transitionLoan). "admin" only occurs when an admin removes a listing.
+ */
+export const loanActorValidator = v.union(
+  v.literal("borrower"),
+  v.literal("owner"),
+  v.literal("admin"),
+);
+
 export default defineSchema({
   users: defineTable({
     // `iss` + `sub` of the Clerk JWT. This is the only link between a signed-in
@@ -79,6 +90,11 @@ export default defineSchema({
     // When the status last changed (server clock), set by transitionLoan.
     // Optional because a loan that is still "requested" has never changed.
     statusChangedAt: v.optional(v.number()),
+    // Who cancelled it; present only on a cancelled loan. "cancelled" alone
+    // does not say whether the borrower backed out, the owner did, or an
+    // admin removed the listing, and the other party is told which. Set by
+    // transitionLoan from the caller's relation to the loan.
+    cancelledBy: v.optional(loanActorValidator),
   })
     // toolId + status: "the approved loans of this tool" is one index range,
     // which is what the overlap check reads.

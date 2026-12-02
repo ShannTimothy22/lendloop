@@ -14,6 +14,15 @@ import { fail } from "./functions";
 export type LoanStatus = Doc<"loans">["status"];
 
 /**
+ * In what capacity the caller is changing the loan. It is a required argument
+ * of transitionLoan so that every mutation has to say it, and each one
+ * derives it from the authenticated caller (requireLoanOwner means "owner",
+ * requireLoanParty reports which party, an admin removing a listing is
+ * "admin"). It is never read from what the client sent.
+ */
+export type LoanActor = NonNullable<Doc<"loans">["cancelledBy"]>;
+
+/**
  * Every allowed status change. Anything not listed is illegal.
  * declined, cancelled and returned are final: nothing leads out of them.
  *
@@ -42,7 +51,8 @@ export function canTransition(from: LoanStatus, to: LoanStatus): boolean {
  *
  * This checks only the state machine. WHO may make the change is checked by
  * the calling mutation before it gets here (requireLoanOwner /
- * requireLoanParty in convex/functions.ts).
+ * requireLoanParty in convex/functions.ts), and that mutation passes the
+ * result on as `actor`.
  *
  * The check and the write happen in the same Convex mutation, which is a
  * serializable transaction: if two requests try to change the same loan at
@@ -52,6 +62,7 @@ export async function transitionLoan(
   ctx: MutationCtx,
   loan: Doc<"loans">,
   to: LoanStatus,
+  actor: LoanActor,
 ): Promise<void> {
   if (!canTransition(loan.status, to)) {
     fail(
@@ -62,6 +73,9 @@ export async function transitionLoan(
   await ctx.db.patch("loans", loan._id, {
     status: to,
     statusChangedAt: Date.now(),
+    // Recorded only for a cancellation, where it is not obvious from the
+    // status who ended the loan.
+    ...(to === "cancelled" ? { cancelledBy: actor } : {}),
   });
 
   // TODO(n8n-step): the single hook for the request-notification workflow.

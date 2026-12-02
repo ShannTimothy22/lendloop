@@ -250,7 +250,7 @@ export const remove = userMutation({
         );
       }
       for (const loan of requested) {
-        await transitionLoan(ctx, loan, "cancelled");
+        await transitionLoan(ctx, loan, "cancelled", "admin");
       }
     }
 

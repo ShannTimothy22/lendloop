@@ -192,7 +192,7 @@ export const approve = userMutation({
     if (canTransition(loan.status, "approved")) {
       await assertToolCanBeBooked(ctx, loan.toolId, loan, Date.now());
     }
-    await transitionLoan(ctx, loan, "approved");
+    await transitionLoan(ctx, loan, "approved", "owner");
     return null;
   },
 });
@@ -203,7 +203,7 @@ export const decline = userMutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const loan = await requireLoanOwner(ctx, args.loanId);
-    await transitionLoan(ctx, loan, "declined");
+    await transitionLoan(ctx, loan, "declined", "owner");
     return null;
   },
 });
@@ -250,7 +250,7 @@ export const cancel = userMutation({
         `This loan has already started (on ${loan.startDate}), so it can no longer be cancelled. It ends when the owner marks the tool as returned.`,
       );
     }
-    await transitionLoan(ctx, loan, "cancelled");
+    await transitionLoan(ctx, loan, "cancelled", party);
     return null;
   },
 });
@@ -284,7 +284,7 @@ export const markReturned = userMutation({
         `This loan has not started yet (it starts on ${loan.startDate}), so there is nothing to mark as returned.`,
       );
     }
-    await transitionLoan(ctx, loan, "returned");
+    await transitionLoan(ctx, loan, "returned", "owner");
     return null;
   },
 });

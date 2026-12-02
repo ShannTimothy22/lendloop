@@ -73,7 +73,7 @@ describe.each(STATUSES)("transitionLoan from %s", (from) => {
     const loanId = await seedLoan(t, from);
     const attempt = t.run(async (ctx) => {
       const loan = await ctx.db.get("loans", loanId);
-      await transitionLoan(ctx, loan!, to);
+      await transitionLoan(ctx, loan!, to, "owner");
     });
 
     if (ALLOWED.has(`${from} -> ${to}`)) {

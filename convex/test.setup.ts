@@ -89,5 +89,9 @@ export async function expectCode(promise: Promise<unknown>, code: ErrorCode) {
   );
   expect(error, `expected ${code}, but the call succeeded`).not.toBeNull();
   expect(error).toBeInstanceOf(ConvexError);
-  expect((error as ConvexError<{ code: ErrorCode }>).data.code).toBe(code);
+  const data = (error as ConvexError<{ code: ErrorCode; message: string }>)
+    .data;
+  expect(data.code).toBe(code);
+  // Returned so a test can also check the message shown to the user.
+  return data;
 }

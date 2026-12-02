@@ -11,7 +11,11 @@ import {
   userQuery,
 } from "./functions";
 import { MAX_LOAN_DAYS } from "./limits";
-import { canTransition, transitionLoan } from "./loanStatus";
+import {
+  OPEN_LOAN_STATUSES,
+  canTransition,
+  transitionLoan,
+} from "./loanStatus";
 import { loanStatusValidator } from "./schema";
 import { displayName, toolsById, usersById } from "./views";
 
@@ -85,6 +89,41 @@ async function assertToolCanBeBooked(
 }
 
 /**
+ * Throws CONFLICT if this person already has an OPEN request (requested or
+ * approved) for this tool on any of these days. Without it, a double click or
+ * an impatient second try leaves the owner with duplicate requests to answer.
+ * Requests for other days, by other people, or after the first one is closed
+ * are unaffected.
+ *
+ * `borrowerId` is always ctx.user._id, passed by `request`; it is never an
+ * argument from the client. Reading the tool's open loans through the index
+ * also covers two identical requests sent at the same moment: Convex re-runs
+ * the second one against the first one's row, and it fails here.
+ */
+async function assertNoOwnOpenRequest(
+  ctx: MutationCtx,
+  toolId: Id<"tools">,
+  borrowerId: Id<"users">,
+  range: DayRange,
+): Promise<void> {
+  for (const status of OPEN_LOAN_STATUSES) {
+    const open = await ctx.db
+      .query("loans")
+      .withIndex("by_tool", (q) => q.eq("toolId", toolId).eq("status", status))
+      .collect();
+    const mine = open.some(
+      (loan) => loan.borrowerId === borrowerId && rangesOverlap(loan, range),
+    );
+    if (mine) {
+      fail(
+        "CONFLICT",
+        "You already have a request for this tool on some of those days. Check My requests.",
+      );
+    }
+  }
+}
+
+/**
  * Ask to borrow a tool. The borrower is the authenticated caller and the
  * owner is read from the tool: neither can be supplied by the client, and the
  * status always starts as "requested".
@@ -107,6 +146,9 @@ export const request = userMutation({
     const range = { startDate: args.startDate, endDate: args.endDate };
     const now = Date.now();
     validateLoanDates(range, now);
+    // Checked before the tool-wide rules so the caller is told the real
+    // reason ("you already asked") rather than a generic "already booked".
+    await assertNoOwnOpenRequest(ctx, tool._id, ctx.user._id, range);
     await assertToolCanBeBooked(ctx, tool._id, range, now);
 
     const loanId = await ctx.db.insert("loans", {

@@ -10,6 +10,22 @@ import {
 } from "./functions";
 import { roleValidator } from "./schema";
 
+const USER_NAME_MAX = 100;
+
+/**
+ * A JWT claim as a clean string, or undefined when it is missing, null, not a
+ * string, or blank. Clerk renders a claim such as "{{user.full_name}}" as JSON
+ * null when the user has no name, so claims are normalized before they are
+ * stored instead of being trusted to have the documented type.
+ */
+function claimString(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 /**
  * Called by the client right after sign-in. Creates the caller's users row,
  * or refreshes name/email on an existing one.
@@ -25,8 +41,17 @@ export const store = identityMutation({
   returns: v.id("users"),
   handler: async (ctx) => {
     const { identity } = ctx;
-    const name = identity.name ?? identity.nickname ?? "Neighbor";
-    const email = identity.email;
+    // name and email are claims of the verified Clerk session token (added in
+    // the Clerk dashboard under Sessions > Customize session token). They are
+    // never taken from arguments: a client could send any name or, worse, any
+    // email, and notifications would then go to an address the user does not
+    // own.
+    const name = (
+      claimString(identity.name) ??
+      claimString(identity.nickname) ??
+      "Neighbor"
+    ).slice(0, USER_NAME_MAX);
+    const email = claimString(identity.email);
 
     const existing = await ctx.db
       .query("users")

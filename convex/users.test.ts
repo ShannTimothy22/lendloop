@@ -107,6 +107,77 @@ describe("users.store", () => {
   });
 });
 
+describe("users.store reads name and email from the token claims", () => {
+  // One Clerk user, as seen through session tokens carrying different claims.
+  const sameUser = { issuer: "https://clerk.test", subject: "user_123" };
+
+  test("a token without name/email claims still registers, as Neighbor", async () => {
+    const t = setup();
+    const bare = t.withIdentity(sameUser);
+
+    await bare.mutation(api.users.store, {});
+
+    const me = await bare.query(api.users.me, {});
+    expect(me.name).toBe("Neighbor");
+    expect(me).not.toHaveProperty("email");
+  });
+
+  test("null or blank claims are treated as missing, not stored", async () => {
+    const t = setup();
+    // Clerk renders a shortcode whose value is missing as JSON null.
+    const nullClaims = t.withIdentity({
+      ...sameUser,
+      name: null as unknown as string,
+      email: null as unknown as string,
+    });
+
+    await nullClaims.mutation(api.users.store, {});
+
+    const me = await nullClaims.query(api.users.me, {});
+    expect(me.name).toBe("Neighbor");
+    expect(me).not.toHaveProperty("email");
+
+    const blank = t.withIdentity({ ...sameUser, name: "   ", email: "" });
+    await blank.mutation(api.users.store, {});
+    expect((await blank.query(api.users.me, {})).name).toBe("Neighbor");
+  });
+
+  test("once the claims are present, the next store call fills them in", async () => {
+    const t = setup();
+    const before = t.withIdentity(sameUser);
+    const userId = await before.mutation(api.users.store, {});
+
+    const after = t.withIdentity({
+      ...sameUser,
+      name: "  Ada Lovelace  ",
+      email: "ada@example.com",
+    });
+    expect(await after.mutation(api.users.store, {})).toBe(userId);
+
+    expect(await after.query(api.users.me, {})).toMatchObject({
+      _id: userId,
+      name: "Ada Lovelace",
+      email: "ada@example.com",
+      role: "user",
+    });
+  });
+
+  test("a name or email passed as an argument is rejected", async () => {
+    const t = setup();
+    const mallory = t.withIdentity(sameUser);
+
+    const forged = { name: "Admin", email: "victim@example.com" };
+
+    await expect(
+      // @ts-expect-error store takes no arguments; the type system agrees.
+      mallory.mutation(api.users.store, forged),
+    ).rejects.toThrow(/name|email/);
+
+    const users = await t.run((ctx) => ctx.db.query("users").collect());
+    expect(users).toHaveLength(0);
+  });
+});
+
 describe("users.setTrustedLender", () => {
   test("a regular user gets FORBIDDEN, even on themselves", async () => {
     const t = setup();

@@ -4,6 +4,7 @@ import { v } from "convex/values";
 import { internalMutation } from "./_generated/server";
 import {
   adminMutation,
+  adminQuery,
   fail,
   identityMutation,
   userQuery,
@@ -109,6 +110,43 @@ export const me = userQuery({
   handler: async (ctx) => {
     const { _id, name, email, role, trustedLender } = ctx.user;
     return { _id, name, email, role, trustedLender };
+  },
+});
+
+/**
+ * Admin only: the people list behind "mark as Trusted Lender". This is the
+ * one query that returns other users' ids, because the admin needs them to
+ * call setTrustedLender. It still returns no email and no tokenIdentifier:
+ * deciding who is a trusted lender takes a name and how many tools they list.
+ */
+export const listForAdmin = adminQuery({
+  args: {},
+  returns: v.array(
+    v.object({
+      _id: v.id("users"),
+      name: v.string(),
+      role: roleValidator,
+      trustedLender: v.boolean(),
+      toolCount: v.number(),
+    }),
+  ),
+  handler: async (ctx) => {
+    const users = await ctx.db.query("users").order("desc").take(200);
+    return await Promise.all(
+      users.map(async (user) => {
+        const tools = await ctx.db
+          .query("tools")
+          .withIndex("by_owner", (q) => q.eq("ownerId", user._id))
+          .collect();
+        return {
+          _id: user._id,
+          name: user.name,
+          role: user.role,
+          trustedLender: user.trustedLender,
+          toolCount: tools.length,
+        };
+      }),
+    );
   },
 });
 

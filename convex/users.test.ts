@@ -286,3 +286,41 @@ describe("users.setTrustedLender", () => {
     expect((await bob.query(api.users.me, {})).trustedLender).toBe(true);
   });
 });
+
+describe("users.listForAdmin", () => {
+  test("is FORBIDDEN for regular users and requires sign-in", async () => {
+    const t = setup();
+    const { as: alice } = await signIn(t, "Alice");
+
+    await expectCode(alice.query(api.users.listForAdmin, {}), "FORBIDDEN");
+    await expectCode(t.query(api.users.listForAdmin, {}), "UNAUTHENTICATED");
+  });
+
+  test("gives an admin names, badges and tool counts, but no emails", async () => {
+    const t = setup();
+    const { as: admin, userId: adminId } = await signIn(t, "Admin");
+    const { as: alice, userId: aliceId } = await signIn(t, "Alice");
+    await makeAdmin(t, adminId);
+    await alice.mutation(api.tools.create, {
+      name: "Drill",
+      category: "power_tools",
+      condition: "good",
+      description: "",
+    });
+
+    const people = await admin.query(api.users.listForAdmin, {});
+
+    expect(people).toHaveLength(2);
+    expect(people.find((person) => person._id === aliceId)).toEqual({
+      _id: aliceId,
+      name: "Alice",
+      role: "user",
+      trustedLender: false,
+      toolCount: 1,
+    });
+    const wire = JSON.stringify(people);
+    expect(wire).not.toContain("@");
+    expect(wire).not.toMatch(/email|tokenIdentifier/i);
+    expect(wire).not.toContain("clerk|");
+  });
+});

@@ -1,0 +1,50 @@
+/// <reference types="vite/client" />
+import { convexTest } from "convex-test";
+import { ConvexError } from "convex/values";
+import { expect } from "vitest";
+import { api, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import type { ErrorCode } from "./functions";
+import schema from "./schema";
+
+// The modules the in-memory backend can run: everything Convex would deploy.
+// Files with more than one dot in their name (this one, *.test.ts) are not
+// deployed by Convex, so the second pattern excludes them here too.
+const modules = import.meta.glob(["./**/*.*s", "!./**/*.*.*s"]);
+
+/** A fresh in-memory Convex backend running the real schema and functions. */
+export function setup() {
+  return convexTest(schema, modules);
+}
+
+type TestBackend = ReturnType<typeof setup>;
+
+/**
+ * Signs a user in the same way the app does: with an identity, then
+ * users.store. Returns a client bound to that identity and the new user id.
+ */
+export async function signIn(t: TestBackend, name: string) {
+  const as = t.withIdentity({
+    name,
+    subject: `clerk|${name}`,
+    email: `${name.toLowerCase()}@example.com`,
+  });
+  const userId: Id<"users"> = await as.mutation(api.users.store, {});
+  return { as, userId };
+}
+
+/** Promotes a user the only way the app allows: the internal mutation. */
+export async function makeAdmin(t: TestBackend, userId: Id<"users">) {
+  await t.mutation(internal.users.setRole, { userId, role: "admin" });
+}
+
+/** Asserts a call is rejected with our ConvexError carrying this code. */
+export async function expectCode(promise: Promise<unknown>, code: ErrorCode) {
+  const error = await promise.then(
+    () => null,
+    (e: unknown) => e,
+  );
+  expect(error, `expected ${code}, but the call succeeded`).not.toBeNull();
+  expect(error).toBeInstanceOf(ConvexError);
+  expect((error as ConvexError<{ code: ErrorCode }>).data.code).toBe(code);
+}

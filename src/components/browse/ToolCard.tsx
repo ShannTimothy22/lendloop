@@ -77,7 +77,7 @@ function MyRequestLines({
         } else if (request.startDate <= today) {
           text = `You have this until ${formatDay(request.endDate)}`;
         } else {
-          text = `You have this ${dates} · Approved`;
+          text = `Approved for ${dates}`;
         }
         return <li key={request.startDate}>{text}</li>;
       })}

@@ -1,36 +1,19 @@
 import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { InlineError, cardClass, mutedClass } from "@/components/ui/States";
-import { formatRange } from "@/lib/days";
+import { formatDay, formatRange } from "@/lib/days";
 import { LOAN_STATUS, type LoanStatus } from "@/lib/loanLabels";
+import { isOverdue, loanPhase } from "@/lib/loanPhase";
 
-/** Pending first, then active loans, then everything that is closed. */
-const ORDER: Record<LoanStatus, number> = {
-  requested: 0,
-  approved: 1,
-  returned: 2,
-  declined: 2,
-  cancelled: 2,
-};
-
-export function byUrgency<T extends { status: LoanStatus }>(loans: T[]): T[] {
-  // Array.prototype.sort is stable, so the server's newest-first order is
-  // kept within each group.
-  return [...loans].sort((a, b) => ORDER[a.status] - ORDER[b.status]);
-}
-
-/** An approved loan whose last day has passed and that is not returned. */
-export function isOverdue(
-  loan: { status: LoanStatus; endDate: string },
-  today: string,
-) {
-  return loan.status === "approved" && loan.endDate < today;
-}
+export { byUrgency, isOverdue, loanPhase } from "@/lib/loanPhase";
 
 /**
  * One loan, as shown in My requests, Incoming and the admin list. The people
  * line is passed in as text because each view names a different party, and
  * always by display name only.
+ *
+ * An approved loan that has not started yet gets a "Starts ..." badge next to
+ * "Approved", so it cannot be mistaken for a tool that is already out.
  */
 export function LoanCard({
   toolName,
@@ -38,7 +21,7 @@ export function LoanCard({
   startDate,
   endDate,
   status,
-  overdue = false,
+  today,
   note,
   error = null,
   children,
@@ -49,12 +32,14 @@ export function LoanCard({
   startDate: string;
   endDate: string;
   status: LoanStatus;
-  overdue?: boolean;
+  /** The viewer's own date, from useToday. */
+  today: string;
   note?: string;
   error?: string | null;
   /** Action buttons. */
   children?: ReactNode;
 }) {
+  const loan = { status, startDate, endDate };
   const { label, tone } = LOAN_STATUS[status];
   return (
     <li className={`${cardClass} space-y-3`}>
@@ -70,15 +55,20 @@ export function LoanCard({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {overdue && <Badge tone="red">Overdue</Badge>}
+          {isOverdue(loan, today) && <Badge tone="red">Overdue</Badge>}
+          {loanPhase(loan, today) === "upcoming" && (
+            <Badge tone="gray">Starts {formatDay(startDate)}</Badge>
+          )}
           <Badge tone={tone}>{label}</Badge>
         </div>
       </div>
       {note && <p className={mutedClass}>{note}</p>}
       <InlineError message={error} />
-      {children && (
-        <div className="flex flex-wrap justify-end gap-3">{children}</div>
-      )}
+      {/* empty:hidden: a view may pass conditions that all render nothing
+          (a closed or upcoming loan has no actions); don't leave a gap. */}
+      <div className="flex flex-wrap justify-end gap-3 empty:hidden">
+        {children}
+      </div>
     </li>
   );
 }

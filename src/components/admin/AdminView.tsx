@@ -9,7 +9,7 @@ import {
   useCurrentUser,
   useUserQuery,
 } from "@/components/CurrentUserProvider";
-import { LoanCard, byUrgency, isOverdue } from "@/components/loans/LoanCard";
+import { LoanCard, byUrgency } from "@/components/loans/LoanCard";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/Dialog";
@@ -114,7 +114,7 @@ export function AdminLoans({
   }
   return (
     <ul className="space-y-3">
-      {byUrgency(loans).map((loan) => (
+      {byUrgency(loans, today).map((loan) => (
         <LoanCard
           key={loan._id}
           toolName={loan.toolName}
@@ -122,7 +122,7 @@ export function AdminLoans({
           startDate={loan.startDate}
           endDate={loan.endDate}
           status={loan.status}
-          overdue={isOverdue(loan, today)}
+          today={today}
         />
       ))}
     </ul>

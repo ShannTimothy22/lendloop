@@ -12,7 +12,7 @@ import { EmptyState, LoadingRows, PageHeading } from "@/components/ui/States";
 import { formatDay } from "@/lib/days";
 import { useAsyncAction } from "@/lib/useAsyncAction";
 import { useToday } from "@/lib/useToday";
-import { LoanCard, byUrgency, isOverdue } from "./LoanCard";
+import { LoanCard, byUrgency, isOverdue, loanPhase } from "./LoanCard";
 
 export type MyRequest = FunctionReturnType<
   typeof api.loans.myRequests
@@ -73,7 +73,7 @@ export function RequestsList({
   }
   return (
     <ul className="space-y-3">
-      {byUrgency(requests).map((request) => (
+      {byUrgency(requests, today).map((request) => (
         <RequestRow key={request._id} request={request} today={today} />
       ))}
     </ul>
@@ -85,9 +85,14 @@ function noteFor(request: MyRequest, today: string): string {
     case "requested":
       return `Waiting for ${request.ownerName} to answer.`;
     case "approved":
-      return isOverdue(request, today)
-        ? `This was due back on ${formatDay(request.endDate)}. Please return it to ${request.ownerName}.`
-        : `Approved. Arrange pickup with ${request.ownerName}; due back ${formatDay(request.endDate)}.`;
+      if (isOverdue(request, today)) {
+        return `This was due back on ${formatDay(request.endDate)}. Please return it to ${request.ownerName}.`;
+      }
+      // Approved is not the same as "you have it": before the start date it
+      // is a booking.
+      return loanPhase(request, today) === "upcoming"
+        ? `Starts ${formatDay(request.startDate)}. Arrange pickup with ${request.ownerName}.`
+        : `With you until ${formatDay(request.endDate)}. Return it to ${request.ownerName} by then.`;
     case "declined":
       return `${request.ownerName} declined this request.`;
     case "cancelled":
@@ -109,7 +114,7 @@ function RequestRow({ request, today }: { request: MyRequest; today: string }) {
       startDate={request.startDate}
       endDate={request.endDate}
       status={request.status}
-      overdue={isOverdue(request, today)}
+      today={today}
       note={noteFor(request, today)}
     >
       {/* Offered only while pending. The server enforces the same rule: a

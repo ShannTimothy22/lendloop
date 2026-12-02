@@ -8,10 +8,10 @@ import { useUserQuery } from "@/components/CurrentUserProvider";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/Dialog";
 import { EmptyState, LoadingRows, PageHeading } from "@/components/ui/States";
-import { formatDay } from "@/lib/days";
+import { formatDay, formatRange } from "@/lib/days";
 import { useAsyncAction } from "@/lib/useAsyncAction";
 import { useToday } from "@/lib/useToday";
-import { LoanCard, byUrgency, isOverdue } from "./LoanCard";
+import { LoanCard, byUrgency, isOverdue, loanPhase } from "./LoanCard";
 
 export type IncomingLoan = FunctionReturnType<
   typeof api.loans.incoming
@@ -50,7 +50,7 @@ export function IncomingList({
   }
   return (
     <ul className="space-y-3">
-      {byUrgency(loans).map((loan) => (
+      {byUrgency(loans, today).map((loan) => (
         <IncomingRow key={loan._id} loan={loan} today={today} />
       ))}
     </ul>
@@ -63,6 +63,9 @@ function noteFor(loan: IncomingLoan, today: string): string | undefined {
   }
   if (isOverdue(loan, today)) {
     return `Due back on ${formatDay(loan.endDate)}. Nobody else can book this tool until you mark it returned.`;
+  }
+  if (loanPhase(loan, today) === "upcoming") {
+    return `Booked by ${loan.borrowerName} for ${formatRange(loan.startDate, loan.endDate)}.`;
   }
   if (loan.status === "approved") {
     return `With ${loan.borrowerName} until ${formatDay(loan.endDate)}. Mark it returned once you have it back.`;
@@ -91,7 +94,7 @@ function IncomingRow({ loan, today }: { loan: IncomingLoan; today: string }) {
       startDate={loan.startDate}
       endDate={loan.endDate}
       status={loan.status}
-      overdue={isOverdue(loan, today)}
+      today={today}
       note={noteFor(loan, today)}
       error={action.error}
     >
@@ -131,7 +134,10 @@ function IncomingRow({ loan, today }: { loan: IncomingLoan; today: string }) {
           </ConfirmDialog>
         </>
       )}
-      {loan.status === "approved" && (
+      {/* Offered only once the loan has started: before that the tool has
+          not gone out, so there is nothing to return. The server refuses the
+          call before the start date too; hiding the button is not the rule. */}
+      {loanPhase(loan, today) === "active" && (
         <>
           <Button
             variant="primary"

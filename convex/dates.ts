@@ -1,0 +1,53 @@
+// Calendar-day helpers for loan dates. Pure functions with no Convex imports.
+//
+// Loan dates are "YYYY-MM-DD" strings (see convex/schema.ts). In that format
+// plain string comparison is also chronological comparison, so `a <= b` on two
+// valid days is correct. Everything here first makes sure a string really is a
+// valid day, because the argument validator only guarantees "some string".
+
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * Days since 1970-01-01 for a real calendar day, or null for anything else:
+ * wrong shape ("2026-6-1", "tomorrow"), or a day that does not exist
+ * ("2026-02-31"), which JavaScript would otherwise silently roll into March.
+ */
+export function dayNumber(day: string): number | null {
+  if (!DAY_PATTERN.test(day)) {
+    return null;
+  }
+  const [year, month, dayOfMonth] = day.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, dayOfMonth));
+  const roundTrips =
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === dayOfMonth;
+  return roundTrips ? date.getTime() / MS_PER_DAY : null;
+}
+
+/** The UTC calendar day of a timestamp, as "YYYY-MM-DD". */
+export function dayOfTimestamp(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+/**
+ * The earliest day that is still "today" somewhere on Earth.
+ *
+ * The server does not know the caller's time zone, and a zone sent by the
+ * client could simply be made up. So "not in the past" is judged against the
+ * latest time zone (UTC-12): a start date is rejected only when it is already
+ * over everywhere. The cost is that someone far east of UTC can pick what is,
+ * for them, yesterday; that is harmless, and it never rejects an honest
+ * "today".
+ */
+export function earliestToday(nowMs: number): string {
+  return dayOfTimestamp(nowMs - 12 * 60 * 60 * 1000);
+}
+
+type DayRange = { startDate: string; endDate: string };
+
+/** Both ranges are inclusive, so sharing a single day counts as overlapping. */
+export function rangesOverlap(a: DayRange, b: DayRange): boolean {
+  return a.startDate <= b.endDate && b.startDate <= a.endDate;
+}

@@ -8,8 +8,10 @@
  * @module
  */
 
+import type * as dates from "../dates.js";
 import type * as functions from "../functions.js";
 import type * as limits from "../limits.js";
+import type * as loanStatus from "../loanStatus.js";
 import type * as tools from "../tools.js";
 import type * as users from "../users.js";
 
@@ -20,8 +22,10 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  dates: typeof dates;
   functions: typeof functions;
   limits: typeof limits;
+  loanStatus: typeof loanStatus;
   tools: typeof tools;
   users: typeof users;
 }>;

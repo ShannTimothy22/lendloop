@@ -1,10 +1,10 @@
 import { AuthControls } from "@/components/AuthControls";
-import { ListToolForm } from "@/components/ListToolForm";
+import { BoardCta } from "@/components/BoardCta";
 import { PublicToolList } from "@/components/PublicToolList";
 
 // The public landing page. This file is a Server Component that only lays out
 // static markup; everything that depends on who is looking at it lives in the
-// three client components below, each of which gets its data from Convex.
+// client components below, each of which gets its data from Convex.
 export default function Home() {
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-10 px-6 py-8 font-sans sm:py-12">
@@ -24,6 +24,7 @@ export default function Home() {
             A tool-lending board for your neighborhood. See what&apos;s on
             offer below, then sign in to borrow something or list your own.
           </p>
+          <BoardCta />
         </section>
 
         <section aria-labelledby="available-tools" className="space-y-4">
@@ -32,8 +33,6 @@ export default function Home() {
           </h2>
           <PublicToolList />
         </section>
-
-        <ListToolForm />
       </main>
     </div>
   );

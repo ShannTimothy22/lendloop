@@ -89,11 +89,15 @@ describe("loans.markReturned before the loan has started", () => {
     const { bob, carol, loanId } = await approvedForLater();
     at(20, 12);
 
-    for (const notOwner of [bob, carol]) {
-      await expectCode(
-        notOwner.as.mutation(api.loans.markReturned, { loanId }),
-        "FORBIDDEN",
-      );
-    }
+    // The borrower is told he may not; the stranger is not even told the
+    // loan exists. Neither gets the date-dependent answer.
+    await expectCode(
+      bob.as.mutation(api.loans.markReturned, { loanId }),
+      "FORBIDDEN",
+    );
+    await expectCode(
+      carol.as.mutation(api.loans.markReturned, { loanId }),
+      "NOT_FOUND",
+    );
   });
 });

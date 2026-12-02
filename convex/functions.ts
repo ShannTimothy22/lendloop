@@ -136,6 +136,35 @@ export async function requireToolOwnerOrAdmin(
 }
 
 /**
+ * Loads a loan, but only for someone who is allowed to know it exists: its
+ * borrower, the owner of the tool, or an admin (who can list every loan).
+ *
+ * For anyone else a real loan gets exactly the same answer as an id that
+ * points at nothing. Loans are private to the people in them, so "FORBIDDEN"
+ * here would confirm to a stranger that the id is a real loan. (Tools are
+ * different: requireToolOwner may say FORBIDDEN, because every signed-in user
+ * can list every tool anyway.)
+ *
+ * Being let through here grants nothing by itself. Each caller below still
+ * checks that this person may do the action, and admins never may.
+ */
+async function loadVisibleLoan(
+  ctx: AnyCtx & { user: Doc<"users"> },
+  loanId: Id<"loans">,
+): Promise<Doc<"loans">> {
+  const loan = await ctx.db.get("loans", loanId);
+  if (
+    loan === null ||
+    (loan.borrowerId !== ctx.user._id &&
+      loan.ownerId !== ctx.user._id &&
+      ctx.user.role !== "admin")
+  ) {
+    fail("NOT_FOUND", "Loan not found.");
+  }
+  return loan;
+}
+
+/**
  * Loads a loan and checks the caller is the OWNER of the lent tool. Used for
  * approve, decline and markReturned.
  *
@@ -149,10 +178,7 @@ export async function requireLoanOwner(
   ctx: AnyCtx & { user: Doc<"users"> },
   loanId: Id<"loans">,
 ): Promise<Doc<"loans">> {
-  const loan = await ctx.db.get("loans", loanId);
-  if (loan === null) {
-    fail("NOT_FOUND", "Loan not found.");
-  }
+  const loan = await loadVisibleLoan(ctx, loanId);
   if (loan.ownerId !== ctx.user._id) {
     fail("FORBIDDEN", "Only the tool's owner can do this.");
   }
@@ -168,15 +194,14 @@ export async function requireLoanOwner(
  * created, and the caller is ctx.user, so nothing the client sends decides
  * who counts as a party. Admins are not let through, for the same reason as
  * in requireLoanOwner: overseeing loans is not the same as deciding them.
+ * (An admin is the only caller who reaches the FORBIDDEN at the end: anyone
+ * else who is not a party was already answered NOT_FOUND.)
  */
 export async function requireLoanParty(
   ctx: AnyCtx & { user: Doc<"users"> },
   loanId: Id<"loans">,
 ): Promise<{ loan: Doc<"loans">; party: "borrower" | "owner" }> {
-  const loan = await ctx.db.get("loans", loanId);
-  if (loan === null) {
-    fail("NOT_FOUND", "Loan not found.");
-  }
+  const loan = await loadVisibleLoan(ctx, loanId);
   if (loan.borrowerId === ctx.user._id) {
     return { loan, party: "borrower" };
   }

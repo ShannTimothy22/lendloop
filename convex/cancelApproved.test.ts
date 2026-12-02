@@ -52,14 +52,17 @@ describe("cancelling an approved loan before it starts", () => {
   test("a third user cannot, and neither can an admin or a signed-out caller", async () => {
     const { t, carol, dana, loanId } = await approvedForLater();
 
-    // Carol is an uninvolved neighbor; Dana is an admin, which gives no say
-    // in other people's loans.
-    for (const outsider of [carol, dana]) {
-      await expectCode(
-        outsider.as.mutation(api.loans.cancel, { loanId }),
-        "FORBIDDEN",
-      );
-    }
+    // Carol is an uninvolved neighbor: she is refused without being told the
+    // loan exists. Dana is an admin, who can see the loan but has no say in
+    // other people's loans.
+    await expectCode(
+      carol.as.mutation(api.loans.cancel, { loanId }),
+      "NOT_FOUND",
+    );
+    await expectCode(
+      dana.as.mutation(api.loans.cancel, { loanId }),
+      "FORBIDDEN",
+    );
     await expectCode(
       t.mutation(api.loans.cancel, { loanId }),
       "UNAUTHENTICATED",
@@ -83,16 +86,18 @@ describe("cancelling an approved loan once it has started", () => {
     expect(await statusOf(t, loanId)).toBe("approved");
   });
 
-  test("outsiders still get FORBIDDEN, not the date reason", async () => {
+  test("outsiders get the same answer as before the start date, not the date reason", async () => {
     const { carol, dana, loanId } = await approvedForLater();
     onJune(20);
 
-    for (const outsider of [carol, dana]) {
-      await expectCode(
-        outsider.as.mutation(api.loans.cancel, { loanId }),
-        "FORBIDDEN",
-      );
-    }
+    await expectCode(
+      carol.as.mutation(api.loans.cancel, { loanId }),
+      "NOT_FOUND",
+    );
+    await expectCode(
+      dana.as.mutation(api.loans.cancel, { loanId }),
+      "FORBIDDEN",
+    );
   });
 
   test("'started' is the same moment markReturned uses: one stops where the other begins", async () => {

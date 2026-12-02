@@ -178,12 +178,20 @@ describe("who may change a loan", () => {
     async (action) => {
       const { t, bob, carol, dana, loanId } = await pendingLoan();
 
-      for (const notOwner of [bob, carol, dana]) {
+      // Bob (the borrower) and Dana (an admin) may see this loan, so they
+      // are told they are not allowed.
+      for (const notOwner of [bob, dana]) {
         await expectCode(
           notOwner.as.mutation(api.loans[action], { loanId }),
           "FORBIDDEN",
         );
       }
+      // Carol has no part in it. She is refused without being told the loan
+      // exists (loanVisibility.test.ts).
+      await expectCode(
+        carol.as.mutation(api.loans[action], { loanId }),
+        "NOT_FOUND",
+      );
       await expectCode(
         t.mutation(api.loans[action], { loanId }),
         "UNAUTHENTICATED",
@@ -195,12 +203,17 @@ describe("who may change a loan", () => {
   test("only the borrower can cancel a pending request: not the owner, a stranger or an admin", async () => {
     const { t, alice, carol, dana, loanId } = await pendingLoan();
 
-    for (const notBorrower of [alice, carol, dana]) {
+    for (const notBorrower of [alice, dana]) {
       await expectCode(
         notBorrower.as.mutation(api.loans.cancel, { loanId }),
         "FORBIDDEN",
       );
     }
+    // The stranger is refused without being told the loan exists.
+    await expectCode(
+      carol.as.mutation(api.loans.cancel, { loanId }),
+      "NOT_FOUND",
+    );
     await expectCode(
       t.mutation(api.loans.cancel, { loanId }),
       "UNAUTHENTICATED",

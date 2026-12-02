@@ -7,12 +7,22 @@ import {
   requireToolOwner,
   requireToolOwnerOrAdmin,
   userMutation,
+  userQuery,
 } from "./functions";
 import { TOOL_DESCRIPTION_MAX, TOOL_NAME_MAX } from "./limits";
 import { transitionLoan, type OPEN_LOAN_STATUSES } from "./loanStatus";
 import { toolCategoryValidator, toolConditionValidator } from "./schema";
+import {
+  availabilityOf,
+  availabilityValidator,
+  bookedRangesByTool,
+  dayRangeValidator,
+  displayName,
+  usersById,
+} from "./views";
 
 const PUBLIC_LIST_LIMIT = 100;
+const LIST_LIMIT = 200;
 
 /**
  * The only unauthenticated function in the app: what the public landing page
@@ -24,7 +34,8 @@ const PUBLIC_LIST_LIMIT = 100;
  *      Convex throws if a handler returns any extra field, so a future edit
  *      that returns whole documents fails loudly instead of leaking.
  *
- * (Once loans exist this will also filter to tools that are available.)
+ * "Available" means no approved, unreturned loan. Tools that are booked are
+ * left out, and nothing about loans (dates, people) is exposed here at all.
  */
 export const listPublic = publicQuery({
   args: {},
@@ -40,7 +51,107 @@ export const listPublic = publicQuery({
       .query("tools")
       .order("desc")
       .take(PUBLIC_LIST_LIMIT);
-    return tools.map((tool) => ({ name: tool.name, category: tool.category }));
+    const booked = await bookedRangesByTool(ctx);
+    return tools
+      .filter((tool) => !booked.has(tool._id))
+      .map((tool) => ({ name: tool.name, category: tool.category }));
+  },
+});
+
+/**
+ * The signed-in board: every tool with its availability, optionally filtered
+ * by category.
+ *
+ * About the owner it returns a display name and the trusted badge, nothing
+ * else: no email, no user id. `isMine` is computed here so the client can hide
+ * "Request" on the caller's own tools without being told who owns the rest.
+ * bookedRanges are dates only; who is borrowing is not part of a listing.
+ */
+export const list = userQuery({
+  args: { category: v.optional(toolCategoryValidator) },
+  returns: v.array(
+    v.object({
+      _id: v.id("tools"),
+      name: v.string(),
+      category: toolCategoryValidator,
+      condition: toolConditionValidator,
+      description: v.string(),
+      ownerName: v.string(),
+      ownerTrusted: v.boolean(),
+      isMine: v.boolean(),
+      availability: availabilityValidator,
+      bookedRanges: v.array(dayRangeValidator),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const category = args.category;
+    const tools =
+      category === undefined
+        ? await ctx.db.query("tools").order("desc").take(LIST_LIMIT)
+        : await ctx.db
+            .query("tools")
+            .withIndex("by_category", (q) => q.eq("category", category))
+            .order("desc")
+            .take(LIST_LIMIT);
+    const owners = await usersById(
+      ctx,
+      tools.map((tool) => tool.ownerId),
+    );
+    const booked = await bookedRangesByTool(ctx);
+
+    return tools.map((tool) => {
+      const owner = owners.get(tool.ownerId);
+      const bookedRanges = booked.get(tool._id) ?? [];
+      return {
+        _id: tool._id,
+        name: tool.name,
+        category: tool.category,
+        condition: tool.condition,
+        description: tool.description,
+        ownerName: displayName(owner),
+        ownerTrusted: owner?.trustedLender ?? false,
+        isMine: tool.ownerId === ctx.user._id,
+        availability: availabilityOf(bookedRanges),
+        bookedRanges,
+      };
+    });
+  },
+});
+
+/** The caller's own listings. "Mine" is ctx.user, not an argument. */
+export const myListings = userQuery({
+  args: {},
+  returns: v.array(
+    v.object({
+      _id: v.id("tools"),
+      name: v.string(),
+      category: toolCategoryValidator,
+      condition: toolConditionValidator,
+      description: v.string(),
+      availability: availabilityValidator,
+      bookedRanges: v.array(dayRangeValidator),
+    }),
+  ),
+  handler: async (ctx) => {
+    const tools = await ctx.db
+      .query("tools")
+      .withIndex("by_owner", (q) => q.eq("ownerId", ctx.user._id))
+      .order("desc")
+      .take(LIST_LIMIT);
+    const booked = await bookedRangesByTool(ctx);
+
+    return tools.map((tool) => {
+      const bookedRanges = booked.get(tool._id) ?? [];
+      return {
+        _id: tool._id,
+        name: tool.name,
+        category: tool.category,
+        condition: tool.condition,
+        description: tool.description,
+        availability: availabilityOf(bookedRanges),
+        bookedRanges,
+      };
+    });
   },
 });
 

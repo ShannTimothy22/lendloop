@@ -3,13 +3,19 @@ import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { dayNumber, earliestToday, rangesOverlap } from "./dates";
 import {
+  adminQuery,
   fail,
   requireLoanBorrower,
   requireLoanOwner,
   userMutation,
+  userQuery,
 } from "./functions";
 import { MAX_LOAN_DAYS } from "./limits";
 import { canTransition, transitionLoan } from "./loanStatus";
+import { loanStatusValidator } from "./schema";
+import { displayName, toolsById, usersById } from "./views";
+
+const LIST_LIMIT = 200;
 
 type DayRange = { startDate: string; endDate: string };
 
@@ -160,5 +166,129 @@ export const markReturned = userMutation({
     const loan = await requireLoanOwner(ctx, args.loanId);
     await transitionLoan(ctx, loan, "returned");
     return null;
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Queries
+//
+// Each one returns exactly what its view shows. The other party appears as a
+// display name only; emails and user ids are not in any of these results.
+// toolName is null when the listing has since been removed.
+// ---------------------------------------------------------------------------
+
+/** Requests the caller has made to borrow. "Mine" is ctx.user. */
+export const myRequests = userQuery({
+  args: {},
+  returns: v.array(
+    v.object({
+      _id: v.id("loans"),
+      toolName: v.union(v.string(), v.null()),
+      ownerName: v.string(),
+      startDate: v.string(),
+      endDate: v.string(),
+      status: loanStatusValidator,
+    }),
+  ),
+  handler: async (ctx) => {
+    const loans = await ctx.db
+      .query("loans")
+      .withIndex("by_borrower", (q) => q.eq("borrowerId", ctx.user._id))
+      .order("desc")
+      .take(LIST_LIMIT);
+    const tools = await toolsById(
+      ctx,
+      loans.map((loan) => loan.toolId),
+    );
+    const owners = await usersById(
+      ctx,
+      loans.map((loan) => loan.ownerId),
+    );
+    return loans.map((loan) => ({
+      _id: loan._id,
+      toolName: tools.get(loan.toolId)?.name ?? null,
+      ownerName: displayName(owners.get(loan.ownerId)),
+      startDate: loan.startDate,
+      endDate: loan.endDate,
+      status: loan.status,
+    }));
+  },
+});
+
+/** Requests other people have made for the caller's tools. */
+export const incoming = userQuery({
+  args: {},
+  returns: v.array(
+    v.object({
+      _id: v.id("loans"),
+      toolName: v.union(v.string(), v.null()),
+      borrowerName: v.string(),
+      startDate: v.string(),
+      endDate: v.string(),
+      status: loanStatusValidator,
+    }),
+  ),
+  handler: async (ctx) => {
+    const loans = await ctx.db
+      .query("loans")
+      .withIndex("by_owner", (q) => q.eq("ownerId", ctx.user._id))
+      .order("desc")
+      .take(LIST_LIMIT);
+    const tools = await toolsById(
+      ctx,
+      loans.map((loan) => loan.toolId),
+    );
+    const borrowers = await usersById(
+      ctx,
+      loans.map((loan) => loan.borrowerId),
+    );
+    return loans.map((loan) => ({
+      _id: loan._id,
+      toolName: tools.get(loan.toolId)?.name ?? null,
+      borrowerName: displayName(borrowers.get(loan.borrowerId)),
+      startDate: loan.startDate,
+      endDate: loan.endDate,
+      status: loan.status,
+    }));
+  },
+});
+
+/**
+ * Every loan, for admins. adminQuery rejects everyone else before this
+ * handler runs. Even the admin view shows names only: overseeing loans does
+ * not require anyone's email.
+ */
+export const listAll = adminQuery({
+  args: {},
+  returns: v.array(
+    v.object({
+      _id: v.id("loans"),
+      toolName: v.union(v.string(), v.null()),
+      ownerName: v.string(),
+      borrowerName: v.string(),
+      startDate: v.string(),
+      endDate: v.string(),
+      status: loanStatusValidator,
+    }),
+  ),
+  handler: async (ctx) => {
+    const loans = await ctx.db.query("loans").order("desc").take(LIST_LIMIT);
+    const tools = await toolsById(
+      ctx,
+      loans.map((loan) => loan.toolId),
+    );
+    const people = await usersById(
+      ctx,
+      loans.flatMap((loan) => [loan.ownerId, loan.borrowerId]),
+    );
+    return loans.map((loan) => ({
+      _id: loan._id,
+      toolName: tools.get(loan.toolId)?.name ?? null,
+      ownerName: displayName(people.get(loan.ownerId)),
+      borrowerName: displayName(people.get(loan.borrowerId)),
+      startDate: loan.startDate,
+      endDate: loan.endDate,
+      status: loan.status,
+    }));
   },
 });

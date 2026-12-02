@@ -15,6 +15,7 @@ import type * as loanStatus from "../loanStatus.js";
 import type * as loans from "../loans.js";
 import type * as tools from "../tools.js";
 import type * as users from "../users.js";
+import type * as views from "../views.js";
 
 import type {
   ApiFromModules,
@@ -30,6 +31,7 @@ declare const fullApi: ApiFromModules<{
   loans: typeof loans;
   tools: typeof tools;
   users: typeof users;
+  views: typeof views;
 }>;
 
 /**

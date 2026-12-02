@@ -12,6 +12,7 @@ import { EmptyState, LoadingRows } from "./ui/States";
 const NAV: { href: string; label: string }[] = [
   { href: "/browse", label: "Browse" },
   { href: "/listings", label: "My listings" },
+  { href: "/requests", label: "My requests" },
 ];
 
 /**

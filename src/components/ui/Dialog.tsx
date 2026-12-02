@@ -67,12 +67,17 @@ export function ConfirmDialog({
   error,
   onConfirm,
   onCancel,
+  cancelLabel = "Keep it",
+  confirmVariant = "danger",
 }: {
   open: boolean;
   title: string;
   children: ReactNode;
   confirmLabel: string;
   pendingLabel: string;
+  /** Defaults suit deleting things; override for other irreversible steps. */
+  cancelLabel?: string;
+  confirmVariant?: "danger" | "primary";
   pending: boolean;
   error: string | null;
   onConfirm: () => void;
@@ -84,10 +89,10 @@ export function ConfirmDialog({
       <InlineError message={error} />
       <div className="flex flex-wrap justify-end gap-3">
         <Button onClick={onCancel} disabled={pending}>
-          Keep it
+          {cancelLabel}
         </Button>
         <Button
-          variant="danger"
+          variant={confirmVariant}
           onClick={onConfirm}
           pending={pending}
           pendingLabel={pendingLabel}

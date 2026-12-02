@@ -78,7 +78,9 @@ function IncomingRow({ loan, today }: { loan: IncomingLoan; today: string }) {
   // some of those days" on approve) is shown on the row.
   const action = useAsyncAction();
   const decline = useAsyncAction();
+  const returned = useAsyncAction();
   const [confirming, setConfirming] = useState(false);
+  const [confirmingReturn, setConfirmingReturn] = useState(false);
   const busy = action.pending !== null || decline.pending !== null;
   const args = { loanId: loan._id };
 
@@ -130,14 +132,38 @@ function IncomingRow({ loan, today }: { loan: IncomingLoan; today: string }) {
         </>
       )}
       {loan.status === "approved" && (
-        <Button
-          variant="primary"
-          pending={action.pending === "returned"}
-          pendingLabel="Saving…"
-          onClick={() => action.run("returned", () => markReturned(args))}
-        >
-          Mark as returned
-        </Button>
+        <>
+          <Button
+            variant="primary"
+            onClick={() => {
+              returned.clearError();
+              setConfirmingReturn(true);
+            }}
+          >
+            Mark as returned
+          </Button>
+          {/* Not destructive, but final: "returned" has no way back, and it
+              reopens the tool for booking. So it asks first. */}
+          <ConfirmDialog
+            open={confirmingReturn}
+            title="Do you have it back?"
+            confirmLabel="Yes, mark as returned"
+            pendingLabel="Saving…"
+            cancelLabel="Not yet"
+            confirmVariant="primary"
+            pending={returned.pending !== null}
+            error={returned.error}
+            onCancel={() => setConfirmingReturn(false)}
+            onConfirm={() =>
+              returned.run("returned", () => markReturned(args))
+            }
+          >
+            Only confirm once {loan.borrowerName} has given{" "}
+            {loan.toolName ? `“${loan.toolName}”` : "the tool"} back. This
+            closes the loan and can&apos;t be undone, and neighbors can book
+            the tool again.
+          </ConfirmDialog>
+        </>
       )}
     </LoanCard>
   );

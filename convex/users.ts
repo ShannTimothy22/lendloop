@@ -28,6 +28,22 @@ function claimString(value: unknown): string | undefined {
 }
 
 /**
+ * Shortens text to at most `max` UTF-16 units without cutting a character in
+ * half. Characters outside the basic plane (most emoji) take two units, a
+ * "surrogate pair"; a plain slice() between the two leaves a lone half, which
+ * is not valid Unicode. If the cut lands there, the whole character is
+ * dropped. The result is trimmed again so a cut cannot end in a space.
+ */
+function truncate(text: string, max: number): string {
+  if (text.length <= max) {
+    return text;
+  }
+  const lastKept = text.charCodeAt(max - 1);
+  const splitsPair = lastKept >= 0xd800 && lastKept <= 0xdbff;
+  return text.slice(0, splitsPair ? max - 1 : max).trimEnd();
+}
+
+/**
  * Called by the client right after sign-in. Creates the caller's users row,
  * or refreshes name/email on an existing one.
  *
@@ -47,11 +63,14 @@ export const store = identityMutation({
     // never taken from arguments: a client could send any name or, worse, any
     // email, and notifications would then go to an address the user does not
     // own.
-    const name = (
+    // A long name is shortened rather than rejected: refusing it would lock
+    // the person out of the app over something they cannot fix here.
+    const name = truncate(
       claimString(identity.name) ??
-      claimString(identity.nickname) ??
-      "Neighbor"
-    ).slice(0, USER_NAME_MAX);
+        claimString(identity.nickname) ??
+        "Neighbor",
+      USER_NAME_MAX,
+    );
     // The email is where notifications will be sent, so it is kept only when
     // Clerk asserts it is verified. The check is strictly `=== true`: a missing
     // claim, false, or a stringly "true" all count as unverified. Failing

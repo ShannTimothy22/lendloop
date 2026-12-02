@@ -4,9 +4,10 @@ import type { Id } from "./_generated/dataModel";
 import {
   expectCode,
   june,
+  onJune,
+  pinClock,
   seedWorld,
   setup,
-  pinClock,
 } from "./test.setup";
 
 // "Today" is 2026-06-15 for every test in this file.
@@ -213,6 +214,7 @@ describe("who may change a loan", () => {
     await alice.as.mutation(api.loans.approve, { loanId });
     expect((await loanRow(t, loanId))?.status).toBe("approved");
 
+    onJune(20); // a loan can only be returned once it has started
     await alice.as.mutation(api.loans.markReturned, { loanId });
     expect((await loanRow(t, loanId))?.status).toBe("returned");
   });
@@ -308,6 +310,7 @@ describe("illegal transitions through the public mutations throw INVALID_STATE",
     // cancel is the borrower's action; the other three are the owner's.
     const actor = (action: Action) => (action === "cancel" ? bob : alice);
     for (const step of history) {
+      if (step === "markReturned") onJune(20);
       await actor(step).as.mutation(api.loans[step], { loanId });
     }
     const before = (await loanRow(t, loanId))?.status;

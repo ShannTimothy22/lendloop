@@ -56,6 +56,11 @@ export function pinClock() {
   });
 }
 
+/** Moves the pinned clock to noon UTC on the given day of June 2026. */
+export function onJune(day: number) {
+  vi.setSystemTime(Date.UTC(2026, 5, day, 12));
+}
+
 /** An inclusive date range in June 2026, e.g. june(20, 22). */
 export function june(start: number, end: number) {
   const day = (n: number) => `2026-06-${String(n).padStart(2, "0")}`;

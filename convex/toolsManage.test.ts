@@ -4,9 +4,10 @@ import type { Id } from "./_generated/dataModel";
 import {
   expectCode,
   june,
+  onJune,
+  pinClock,
   seedWorld,
   setup,
-  pinClock,
 } from "./test.setup";
 
 pinClock();
@@ -158,6 +159,7 @@ describe("tools.remove while the tool has loans", () => {
   test("the owner can remove once the tool is returned; the loan is kept", async () => {
     const { t, alice, drillId, loanId } = await withRequest();
     await alice.as.mutation(api.loans.approve, { loanId });
+    onJune(20); // a loan can only be returned once it has started
     await alice.as.mutation(api.loans.markReturned, { loanId });
 
     await alice.as.mutation(api.tools.remove, { toolId: drillId });

@@ -45,6 +45,18 @@ export function earliestToday(nowMs: number): string {
   return dayOfTimestamp(nowMs - 12 * 60 * 60 * 1000);
 }
 
+/**
+ * The latest day that is already "today" somewhere on Earth: the mirror image
+ * of earliestToday, judged against the earliest time zone (UTC+14).
+ *
+ * Used for "has this day begun yet?". A day counts as not begun only when it
+ * has not started anywhere, so someone far east of UTC is never told that
+ * their today has not arrived.
+ */
+export function latestToday(nowMs: number): string {
+  return dayOfTimestamp(nowMs + 14 * 60 * 60 * 1000);
+}
+
 type DayRange = { startDate: string; endDate: string };
 
 /** Both ranges are inclusive, so sharing a single day counts as overlapping. */

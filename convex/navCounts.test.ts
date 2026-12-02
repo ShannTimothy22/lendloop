@@ -3,6 +3,7 @@ import { api } from "./_generated/api";
 import {
   expectCode,
   june,
+  onJune,
   pinClock,
   seedWorld,
   setup,
@@ -73,6 +74,7 @@ describe("loans.navCounts: requestUpdates", () => {
 
     // A later change counts again.
     aMinuteLater();
+    onJune(20); // a loan can only be returned once it has started
     await alice.as.mutation(api.loans.markReturned, { loanId });
     expect((await counts(bob)).requestUpdates).toBe(1);
   });

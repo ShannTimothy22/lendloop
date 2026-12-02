@@ -3,6 +3,7 @@ import { api } from "./_generated/api";
 import {
   expectCode,
   june,
+  onJune,
   pinClock,
   seedWorld,
   setup,
@@ -112,6 +113,7 @@ describe("one open request per person, tool and day", () => {
       ...june(20, 22),
     });
     await alice.as.mutation(api.loans.approve, { loanId: first });
+    onJune(20); // a loan can only be returned once it has started
     await alice.as.mutation(api.loans.markReturned, { loanId: first });
 
     await bob.as.mutation(api.loans.request, { toolId: drillId, ...june(20, 22) });

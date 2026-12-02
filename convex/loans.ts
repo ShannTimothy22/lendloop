@@ -1,7 +1,12 @@
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
-import { dayNumber, earliestToday, rangesOverlap } from "./dates";
+import {
+  dayNumber,
+  earliestToday,
+  latestToday,
+  rangesOverlap,
+} from "./dates";
 import {
   adminQuery,
   fail,
@@ -223,12 +228,29 @@ export const cancel = userMutation({
  * the one who physically receives the tool, so only they can attest to it. If
  * the borrower could do this, the person with a reason to end the obligation
  * (and the overdue reminders) could do so without returning anything.
+ *
+ * It is refused before the loan's start date: a tool that has not gone out
+ * cannot have come back, and "returned" is final. The UI hides the button
+ * until then, but that only keeps honest users from a dead end; this check is
+ * what stops the call. "Started" uses latestToday, so it is refused only
+ * while the start date has not begun in any time zone.
  */
 export const markReturned = userMutation({
   args: { loanId: v.id("loans") },
   returns: v.null(),
   handler: async (ctx, args) => {
     const loan = await requireLoanOwner(ctx, args.loanId);
+    // Checked only for a loan that could otherwise be returned, so a loan in
+    // the wrong status still reports INVALID_STATE (as with approve).
+    if (
+      canTransition(loan.status, "returned") &&
+      loan.startDate > latestToday(Date.now())
+    ) {
+      fail(
+        "CONFLICT",
+        `This loan has not started yet (it starts on ${loan.startDate}), so there is nothing to mark as returned.`,
+      );
+    }
     await transitionLoan(ctx, loan, "returned");
     return null;
   },

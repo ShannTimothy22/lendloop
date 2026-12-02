@@ -3,6 +3,7 @@ import { api } from "./_generated/api";
 import {
   expectCode,
   june,
+  onJune,
   pinClock,
   seedWorld,
   setup,
@@ -118,6 +119,7 @@ describe("tools.list", () => {
     await carol.as.mutation(api.loans.cancel, { loanId: pending });
     expect((await drillFor(carol))?.myOpenRequests).toEqual([]);
 
+    onJune(20); // a loan can only be returned once it has started
     await alice.as.mutation(api.loans.markReturned, { loanId: approved });
     expect((await drillFor(bob))?.myOpenRequests).toEqual([]);
   });
@@ -178,6 +180,7 @@ describe("tools.list", () => {
       ),
     ).toMatchObject({ availability: "available", bookedRanges: [] });
 
+    onJune(20); // a loan can only be returned once it has started
     await alice.as.mutation(api.loans.markReturned, { loanId: approved });
     expect(await find()).toMatchObject({
       availability: "available",
@@ -194,6 +197,7 @@ describe("tools.listPublic with loans", () => {
       { name: "Tent", category: "camping" },
     ]);
 
+    onJune(20); // a loan can only be returned once it has started
     await alice.as.mutation(api.loans.markReturned, { loanId: approved });
     const afterReturn = await t.query(api.tools.listPublic, {});
     expect(afterReturn.map((tool) => tool.name).sort()).toEqual([
@@ -269,6 +273,7 @@ describe("loans.myRequests", () => {
 
   test("a loan whose tool was removed is kept, with toolName null", async () => {
     const { alice, bob, carol, drillId, approved, pending } = await seedLoans();
+    onJune(20); // a loan can only be returned once it has started
     await alice.as.mutation(api.loans.markReturned, { loanId: approved });
     await alice.as.mutation(api.loans.decline, { loanId: pending });
     await alice.as.mutation(api.tools.remove, { toolId: drillId });

@@ -35,6 +35,75 @@ The easiest way to deploy your Next.js app is to use the [Vercel Platform](https
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
 
+## Automation (n8n)
+
+n8n runs locally in Docker and sends the emails. The app's backend (Convex)
+runs in the cloud, so it reaches the local n8n through a tunnel that is part of
+the same `docker compose` setup. Emails go to a mock inbox, never to a real
+mailbox.
+
+You need Docker Desktop running and the app already set up (`npx convex dev`
+has run at least once).
+
+```bash
+npm run n8n:setup      # once: create the two signing secrets
+docker compose up -d   # n8n, mock inbox, gateway, tunnel (first start: ~1 min)
+npm run n8n:connect    # give Convex the tunnel address and test the connection
+```
+
+`n8n:connect` ends with "Connection test passed" and a test email in the mock
+inbox at <http://localhost:8025>. From then on, creating, approving, declining,
+cancelling or returning a loan in the app sends an email to the other party.
+
+Run `npm run n8n:connect` again after every `docker compose up` or restart: the
+tunnel gets a new random address each time it starts.
+
+| What | Where |
+|---|---|
+| Mock inbox (Mailpit) | <http://localhost:8025> |
+| n8n editor | <http://localhost:5678> (asks you to create a local owner account on first visit; the workflows run without it) |
+| Workflow files | `n8n/workflows/`, imported and published automatically on every start |
+
+Other commands:
+
+- `npm run n8n:smoke` tests the workflow without Convex: one correctly signed
+  request must produce one email, and six forged, altered, stale or unsigned
+  ones must each get `401` and no email. Add `-- --tunnel` to go through the
+  public address.
+- `npx convex run notifications:ping` repeats the connection test.
+- `npm run n8n:export` writes workflows edited in the n8n editor back to
+  `n8n/workflows/`. Edits that are not exported are replaced by the files on
+  the next start.
+- `docker compose down` stops everything; add `-v` to also delete n8n's data.
+
+How it is secured:
+
+- **Signed requests.** Convex signs every notification with HMAC-SHA256 over
+  `timestamp + "." + body`, using a secret only Convex and n8n hold. The
+  workflow recomputes it, compares in constant time, and refuses anything more
+  than five minutes old. An invalid request gets `401` and sends nothing.
+- **Secrets stay out of the repo.** `npm run n8n:setup` generates them and
+  writes them to `n8n/.env` (gitignored) and to the Convex deployment's
+  environment variables, nowhere else. The workflow files refer to them by
+  name. `npm test` fails if a file under `n8n/` contains a secret-looking
+  value, a captured email address or a machine-specific URL.
+- **One door.** Every port is bound to `127.0.0.1`. The tunnel does not point
+  at n8n but at a small gateway that forwards a single path
+  (`POST /webhook/lendloop-loan-events`) and answers `404` to everything else,
+  so the n8n editor and its login are not reachable from the internet.
+- **Minimal data.** A notification carries the event, the loan id, the tool
+  name, the dates, who acted, and the recipient's name and email. Nothing else
+  leaves the database.
+- **No silent failures.** Each notification ends as a row in the
+  `automationEvents` table: `sent`, `failed` (with the reason, after retries)
+  or `skipped` (for example `NO_VERIFIED_EMAIL`). A failed notification never
+  undoes the loan action that caused it.
+
+The tunnel is a development convenience. It is a Cloudflare "quick tunnel":
+no account, no uptime guarantee, and Cloudflare terminates the TLS connection,
+so it can see what passes through. In production n8n would have its own HTTPS
+address and the tunnel and gateway would be replaced by a normal reverse proxy.
+
 ## Security notes
 
 ### `ws` advisory (GHSA-37g9-w4hg-h9qr)

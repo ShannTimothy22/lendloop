@@ -1,0 +1,4 @@
+# Files under n8n/ are mounted into Linux containers. Keep their line endings
+# as LF on every platform, so a Windows checkout does not hand them CRLF.
+n8n/** text eol=lf
+docker-compose.yml text eol=lf

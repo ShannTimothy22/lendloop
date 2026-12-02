@@ -1,0 +1,33 @@
+# The only door from the internet into this stack.
+#
+# The Cloudflare tunnel forwards public traffic here, not to n8n itself. This
+# lets through exactly one thing: a POST to the webhook the app calls. The n8n
+# editor, its login page and its REST API are on the same port inside n8n, and
+# without this filter the tunnel would publish all of them.
+#
+# Getting through here proves nothing about the caller. The workflow still
+# verifies the HMAC signature of every request.
+{
+	admin off
+	auto_https off
+}
+
+:8080 {
+	@webhook {
+		method POST
+		path /webhook/lendloop-loan-events
+	}
+
+	handle @webhook {
+		# A notification is a few hundred bytes. Refuse anything large before
+		# it reaches n8n.
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy n8n:5678
+	}
+
+	handle {
+		respond 404
+	}
+}

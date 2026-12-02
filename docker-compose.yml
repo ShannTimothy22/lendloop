@@ -1,0 +1,88 @@
+# The automation side of LendLoop, for local development.
+#
+#   npm run n8n:setup        once: create the signing secrets (n8n/.env + Convex)
+#   docker compose up -d     start everything below
+#   npm run n8n:connect      point Convex at the tunnel and test the connection
+#
+#   n8n editor   http://localhost:5678
+#   mock inbox   http://localhost:8025
+#
+# Nothing here listens on your network: every published port is bound to
+# 127.0.0.1. The only way in from outside is the tunnel, and that only reaches
+# the gateway, which passes one webhook path and nothing else.
+
+name: lendloop
+
+services:
+  n8n:
+    image: n8nio/n8n:3.4.2
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5678:5678"
+    # The two signing secrets. They exist only in this gitignored file and on
+    # the Convex deployment; `npm run n8n:setup` writes both.
+    env_file:
+      - path: ./n8n/.env
+        required: true
+    environment:
+      # The workflows read the signing secrets from the environment, by name,
+      # so that the exported workflow JSON holds a variable name and never a
+      # value. n8n blocks that by default; this instance exists only for
+      # these workflows.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      # The Code node may load Node's crypto module (HMAC, constant-time
+      # compare) and nothing else.
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
+      # The editor is served over plain http on localhost only.
+      N8N_SECURE_COOKIE: "false"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      GENERIC_TIMEZONE: UTC
+      TZ: UTC
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n/workflows:/setup/workflows:ro
+      - ./n8n/credentials:/setup/credentials:ro
+      - ./n8n/start.sh:/setup/start.sh:ro
+    # Imports the workflows and the mock-inbox credential from the repo,
+    # publishes the workflows, then starts n8n. See n8n/start.sh.
+    entrypoint: ["/bin/sh", "/setup/start.sh"]
+    depends_on:
+      - mailpit
+
+  # A mock inbox: accepts mail over SMTP and shows it in a web page. Nothing
+  # is delivered to a real mailbox.
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8025:8025"
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "true"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "true"
+
+  # The only thing the tunnel can reach. See n8n/Caddyfile.
+  gateway:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    volumes:
+      - ./n8n/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - n8n
+
+  # Convex runs in the cloud and cannot call localhost. This gives the gateway
+  # a public https address (a Cloudflare "quick tunnel": no account, no token,
+  # and a new random *.trycloudflare.com name on every start, which
+  # `npm run n8n:connect` reads from the metrics port and gives to Convex).
+  tunnel:
+    image: cloudflare/cloudflared:2026.11.2
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:2000 --url http://gateway:8080
+    ports:
+      - "127.0.0.1:2000:2000"
+    depends_on:
+      - gateway
+
+volumes:
+  n8n_data:

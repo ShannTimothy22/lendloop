@@ -572,3 +572,86 @@ describe("recording is idempotent", () => {
     ).toMatchObject([{ status: "sent", attempts: 1 }]);
   });
 });
+
+describe("notifications:ping, the connection test", () => {
+  test("sends one signed, clearly fake notification and reports success", async () => {
+    const t = setup();
+
+    const result = await t.action(internal.notifications.ping, {});
+
+    expect(result).toEqual({
+      ok: true,
+      detail: "n8n accepted the signed test notification.",
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].url).toBe(WEBHOOK_URL);
+    const body = bodyOf(sent[0]);
+    expect(body.loanId).toBe("connection-test");
+    // .invalid is a reserved top-level domain: it can never reach a mailbox.
+    expect(body.recipient.email).toBe("tester@lendloop.invalid");
+    expect(
+      await verifyRequest({
+        secret: SECRET,
+        rawBody: sent[0].init.body as string,
+        headers: new Headers(sent[0].init.headers),
+        nowMs: Date.now(),
+      }),
+    ).toEqual({ ok: true });
+  });
+
+  test("touches no data: nothing is read from users or loans, nothing is recorded", async () => {
+    const t = setup();
+    const world = await seedWorld(t);
+    await drain(t);
+    sent = [];
+
+    await t.action(internal.notifications.ping, {});
+
+    const wire = JSON.stringify(sent);
+    expect(wire).not.toMatch(/alice|bob|carol|dana|example\.com/i);
+    expect(wire).not.toContain(world.drillId);
+    expect(await events(t)).toEqual([]);
+  });
+
+  test("explains a rejected signature without retrying", async () => {
+    const t = setup();
+    respond = () => new Response("no", { status: 401 });
+
+    const result = await t.action(internal.notifications.ping, {});
+
+    expect(result.ok).toBe(false);
+    expect(result.detail).toMatch(/^HTTP_401\..*secret/);
+    expect(sent).toHaveLength(1);
+  });
+
+  test("reports missing or unusable configuration and sends nothing", async () => {
+    const t = setup();
+
+    vi.stubEnv("N8N_WEBHOOK_URL", "");
+    expect(await t.action(internal.notifications.ping, {})).toMatchObject({
+      ok: false,
+      detail: expect.stringMatching(/^NOT_CONFIGURED/),
+    });
+
+    vi.stubEnv("N8N_WEBHOOK_URL", "http://n8n.example.test/webhook/x");
+    expect(await t.action(internal.notifications.ping, {})).toMatchObject({
+      ok: false,
+      detail: expect.stringMatching(/^INVALID_CONFIG/),
+    });
+    expect(sent).toEqual([]);
+  });
+
+  test("never echoes the secret or the URL back", async () => {
+    const t = setup();
+    respond = () => {
+      throw new TypeError("fetch failed");
+    };
+
+    const result = await t.action(internal.notifications.ping, {});
+
+    expect(result.ok).toBe(false);
+    expect(result.detail).toMatch(/^NETWORK_ERROR/);
+    expect(result.detail).not.toContain(SECRET);
+    expect(result.detail).not.toContain("n8n.example.test");
+  });
+});

@@ -300,6 +300,28 @@ export const deliver = internalAction({
   },
 });
 
+type Config =
+  | { kind: "ok"; url: string; secret: string }
+  | { kind: "missing" }
+  | { kind: "invalid" };
+
+/**
+ * The two settings, from the deployment's environment variables: never from
+ * code and never from the database.
+ */
+function readConfig(): Config {
+  const configuredUrl = process.env.N8N_WEBHOOK_URL;
+  const secret = process.env.N8N_WEBHOOK_SECRET;
+  if (!configuredUrl || !secret) {
+    return { kind: "missing" };
+  }
+  const url = usableWebhookUrl(configuredUrl);
+  if (url === null || secret.length < MIN_SECRET_LENGTH) {
+    return { kind: "invalid" };
+  }
+  return { kind: "ok", url, secret };
+}
+
 async function attemptDelivery(
   event: {
     loanId: Id<"loans">;
@@ -314,16 +336,13 @@ async function attemptDelivery(
     | { kind: "skip"; reason: string }
   >,
 ): Promise<Outcome> {
-  // Secrets come from the deployment's environment variables, never from
-  // code or the database. Checked before any personal data is read: a
-  // deployment without n8n never even looks up an email.
-  const configuredUrl = process.env.N8N_WEBHOOK_URL;
-  const secret = process.env.N8N_WEBHOOK_SECRET;
-  if (!configuredUrl || !secret) {
+  // Checked before any personal data is read: a deployment without n8n never
+  // even looks up an email.
+  const config = readConfig();
+  if (config.kind === "missing") {
     return { status: "skipped", reason: "NOT_CONFIGURED" };
   }
-  const url = usableWebhookUrl(configuredUrl);
-  if (url === null || secret.length < MIN_SECRET_LENGTH) {
+  if (config.kind === "invalid") {
     // Set, but wrong. Not retried: only a person can fix it.
     return { status: "failed", reason: "INVALID_CONFIG", retry: false };
   }
@@ -332,16 +351,22 @@ async function attemptDelivery(
   if (prepared.kind === "skip") {
     return { status: "skipped", reason: prepared.reason };
   }
-
   // Serialized once: these exact bytes are what is signed and what is sent.
-  const rawBody = JSON.stringify(prepared.payload);
-  const signature = await signRequest(secret, rawBody, Date.now());
+  return await postSigned(config, JSON.stringify(prepared.payload));
+}
+
+/** Signs one body and POSTs it to n8n. */
+async function postSigned(
+  config: { url: string; secret: string },
+  rawBody: string,
+): Promise<Outcome> {
+  const signature = await signRequest(config.secret, rawBody, Date.now());
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await fetch(config.url, {
       method: "POST",
       headers: { "content-type": "application/json", ...signature },
       body: rawBody,
@@ -369,3 +394,61 @@ async function attemptDelivery(
     retry: isRetryable(response.status),
   };
 }
+
+/**
+ * Connection test: sends one signed, clearly fake notification to n8n and
+ * reports what came back. It lets whoever sets the project up check the URL,
+ * the tunnel and the shared secret without needing two accounts and a loan.
+ *
+ *   npx convex run notifications:ping
+ *
+ * Internal, so only someone with deploy access can run it. It reads and
+ * writes nothing in the database, and the recipient is an address under
+ * ".invalid", a top-level domain reserved so that it can never be delivered
+ * to a real mailbox.
+ */
+export const ping = internalAction({
+  args: {},
+  returns: v.object({ ok: v.boolean(), detail: v.string() }),
+  handler: async () => {
+    const config = readConfig();
+    if (config.kind === "missing") {
+      return {
+        ok: false,
+        detail:
+          "NOT_CONFIGURED: set N8N_WEBHOOK_URL and N8N_WEBHOOK_SECRET on this deployment.",
+      };
+    }
+    if (config.kind === "invalid") {
+      return {
+        ok: false,
+        detail: `INVALID_CONFIG: the URL must be https (http only for localhost) and the secret at least ${MIN_SECRET_LENGTH} characters.`,
+      };
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const outcome = await postSigned(
+      config,
+      JSON.stringify({
+        event: "request_created",
+        loanId: "connection-test",
+        toolName: "Connection test (not a real loan)",
+        startDate: today,
+        endDate: today,
+        recipient: { name: "LendLoop tester", email: "tester@lendloop.invalid" },
+        actedBy: { role: "borrower", name: "The connection test" },
+      }),
+    );
+    if (outcome.status === "sent") {
+      return { ok: true, detail: "n8n accepted the signed test notification." };
+    }
+    const hint =
+      outcome.reason === "HTTP_401"
+        ? " n8n rejected the signature: the secret differs between Convex and n8n, or the clocks are more than a few minutes apart."
+        : outcome.reason === "HTTP_404"
+          ? " The URL is reachable but no active workflow listens on that path."
+          : outcome.reason === "NETWORK_ERROR"
+            ? " n8n could not be reached: is the tunnel running, and is the URL current?"
+            : "";
+    return { ok: false, detail: `${outcome.reason}.${hint}` };
+  },
+});

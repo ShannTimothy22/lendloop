@@ -41,9 +41,20 @@ function validateLoanDates(range: DayRange, nowMs: number): void {
 }
 
 /**
- * Throws CONFLICT if the tool already has an APPROVED loan on any of these
- * days. Pending requests do not block each other: several neighbors may ask
- * for the same days and the owner picks one.
+ * Throws CONFLICT if the tool cannot be booked for these days. Used by both
+ * `request` and `approve`, so the two can never disagree. Two things block:
+ *
+ *   1. An OVERDUE loan: approved, its end date has passed, and it has not
+ *      been marked returned. The calendar says the tool is free, but it is
+ *      physically still with the borrower, so nothing new can be promised for
+ *      ANY dates until the owner marks it returned. "Passed" uses the same
+ *      rule as "not in the past" (earliestToday): the end date must be over
+ *      in every time zone, so a loan is never treated as overdue while it is
+ *      still its last day somewhere.
+ *   2. An approved loan on any of the requested days.
+ *
+ * Pending requests do not block each other: several neighbors may ask for the
+ * same days and the owner picks one.
  *
  * Reading "approved loans of this tool" through the index is what makes this
  * safe under concurrency. Convex mutations are serializable transactions: if
@@ -51,15 +62,23 @@ function validateLoanDates(range: DayRange, nowMs: number): void {
  * loan for the tool, the second one to commit is re-run because the rows it
  * read have changed, sees the first one's loan, and fails here.
  */
-async function assertNoApprovedOverlap(
+async function assertToolCanBeBooked(
   ctx: MutationCtx,
   toolId: Id<"tools">,
   range: DayRange,
+  nowMs: number,
 ): Promise<void> {
   const approved = await ctx.db
     .query("loans")
     .withIndex("by_tool", (q) => q.eq("toolId", toolId).eq("status", "approved"))
     .collect();
+  const today = earliestToday(nowMs);
+  if (approved.some((loan) => loan.endDate < today)) {
+    fail(
+      "CONFLICT",
+      "This tool has not been returned from an earlier loan yet.",
+    );
+  }
   if (approved.some((loan) => rangesOverlap(loan, range))) {
     fail("CONFLICT", "This tool is already booked for some of those days.");
   }
@@ -86,8 +105,9 @@ export const request = userMutation({
       fail("FORBIDDEN", "You cannot borrow your own tool.");
     }
     const range = { startDate: args.startDate, endDate: args.endDate };
-    validateLoanDates(range, Date.now());
-    await assertNoApprovedOverlap(ctx, tool._id, range);
+    const now = Date.now();
+    validateLoanDates(range, now);
+    await assertToolCanBeBooked(ctx, tool._id, range, now);
 
     const loanId = await ctx.db.insert("loans", {
       toolId: tool._id,
@@ -108,9 +128,12 @@ export const request = userMutation({
 /**
  * Owner accepts a request.
  *
- * The overlap rule is checked again here, not only in `request`: two
- * neighbors can both ask for the same days while nothing is approved yet, and
- * both requests are valid at that point. Only the first approval may win.
+ * The booking rules are checked again here, not only in `request`, because
+ * the world can change while a request is pending:
+ *   - two neighbors can both ask for the same days while nothing is approved
+ *     yet; both requests are valid then, and only the first approval may win;
+ *   - an earlier loan can become overdue after this request was made, and the
+ *     owner must not promise a tool they do not have back.
  */
 export const approve = userMutation({
   args: { loanId: v.id("loans") },
@@ -120,7 +143,7 @@ export const approve = userMutation({
     // Only a loan that can still be approved is checked for date clashes, so
     // approving e.g. a declined loan reports INVALID_STATE, not CONFLICT.
     if (canTransition(loan.status, "approved")) {
-      await assertNoApprovedOverlap(ctx, loan.toolId, loan);
+      await assertToolCanBeBooked(ctx, loan.toolId, loan, Date.now());
     }
     await transitionLoan(ctx, loan, "approved");
     return null;

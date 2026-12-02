@@ -4,7 +4,7 @@ import { useMutation } from "convex/react";
 import { useState } from "react";
 import { api } from "../../convex/_generated/api";
 import { TOOL_DESCRIPTION_MAX, TOOL_NAME_MAX } from "../../convex/limits";
-import { errorMessage } from "@/lib/errors";
+import { friendlyError } from "@/lib/errors";
 import {
   CATEGORY_LABELS,
   CONDITION_LABELS,
@@ -59,7 +59,7 @@ export function ListToolForm() {
     } catch (error) {
       setFeedback({
         kind: "error",
-        text: errorMessage(error, "Something went wrong. Please try again."),
+        text: friendlyError(error),
       });
     } finally {
       setPending(false);

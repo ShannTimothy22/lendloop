@@ -5,10 +5,9 @@ import {
   requireToolOwner,
   userMutation,
 } from "./functions";
+import { TOOL_DESCRIPTION_MAX, TOOL_NAME_MAX } from "./limits";
 import { toolCategoryValidator, toolConditionValidator } from "./schema";
 
-export const TOOL_NAME_MAX = 80;
-export const TOOL_DESCRIPTION_MAX = 500;
 const PUBLIC_LIST_LIMIT = 100;
 
 /**

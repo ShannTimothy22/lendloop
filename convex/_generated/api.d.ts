@@ -9,6 +9,7 @@
  */
 
 import type * as functions from "../functions.js";
+import type * as limits from "../limits.js";
 import type * as tools from "../tools.js";
 import type * as users from "../users.js";
 
@@ -20,6 +21,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   functions: typeof functions;
+  limits: typeof limits;
   tools: typeof tools;
   users: typeof users;
 }>;

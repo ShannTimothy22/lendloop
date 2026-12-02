@@ -1,29 +1,21 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { expectCode, seedWorld, setup } from "./test.setup";
+import {
+  expectCode,
+  june,
+  seedWorld,
+  setup,
+  pinClock,
+} from "./test.setup";
 
-// The server's clock is pinned so "not in the past" is testable:
-// 2026-06-15 12:00 UTC, at which point the 14th is over everywhere on Earth.
-const NOW = Date.UTC(2026, 5, 15, 12);
-
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(NOW);
-});
-afterEach(() => {
-  vi.useRealTimers();
-});
+// "Today" is 2026-06-15 for every test in this file.
+pinClock();
 
 type T = ReturnType<typeof setup>;
 const loanRow = (t: T, loanId: Id<"loans">) =>
   t.run((ctx) => ctx.db.get("loans", loanId));
 const allLoans = (t: T) => t.run((ctx) => ctx.db.query("loans").collect());
-
-const june = (start: number, end: number) => ({
-  startDate: `2026-06-${String(start).padStart(2, "0")}`,
-  endDate: `2026-06-${String(end).padStart(2, "0")}`,
-});
 
 describe("loans.request", () => {
   test("creates a requested loan between the caller and the tool's owner", async () => {

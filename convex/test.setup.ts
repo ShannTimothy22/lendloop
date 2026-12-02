@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
 import { ConvexError } from "convex/values";
-import { expect } from "vitest";
+import { afterEach, beforeEach, expect, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ErrorCode } from "./functions";
@@ -37,6 +37,29 @@ export async function signIn(t: TestBackend, name: string) {
 /** Promotes a user the only way the app allows: the internal mutation. */
 export async function makeAdmin(t: TestBackend, userId: Id<"users">) {
   await t.mutation(internal.users.setRole, { userId, role: "admin" });
+}
+
+/** 2026-06-15 12:00 UTC. At this moment the 14th is over everywhere on Earth. */
+export const FIXED_NOW = Date.UTC(2026, 5, 15, 12);
+
+/**
+ * Pins the server clock for every test in the file, so rules such as "the
+ * start date cannot be in the past" give the same answer on any day.
+ */
+export function pinClock() {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(FIXED_NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+}
+
+/** An inclusive date range in June 2026, e.g. june(20, 22). */
+export function june(start: number, end: number) {
+  const day = (n: number) => `2026-06-${String(n).padStart(2, "0")}`;
+  return { startDate: day(start), endDate: day(end) };
 }
 
 /**

@@ -91,7 +91,11 @@ export async function requireAdmin(ctx: AnyCtx): Promise<Doc<"users">> {
 }
 
 /**
- * Loads a tool and checks the caller may modify it: its owner, or an admin.
+ * Loads a tool and checks the caller OWNS it. Admins get no exception here;
+ * use requireToolOwnerOrAdmin for the one action where they do. Having two
+ * explicitly named helpers means the stricter rule is the default and the
+ * admin override has to be asked for by name.
+ *
  * Takes the ctx produced by userQuery/userMutation, so `ctx.user` is always
  * the authenticated caller and never a value supplied by the client.
  *
@@ -99,6 +103,25 @@ export async function requireAdmin(ctx: AnyCtx): Promise<Doc<"users">> {
  * here because every signed-in user can already list all tools.
  */
 export async function requireToolOwner(
+  ctx: AnyCtx & { user: Doc<"users"> },
+  toolId: Id<"tools">,
+): Promise<Doc<"tools">> {
+  const tool = await ctx.db.get("tools", toolId);
+  if (tool === null) {
+    fail("NOT_FOUND", "Tool not found.");
+  }
+  if (tool.ownerId !== ctx.user._id) {
+    fail("FORBIDDEN", "You can only modify your own listings.");
+  }
+  return tool;
+}
+
+/**
+ * Loads a tool and checks the caller is its owner or an admin. Only removing a
+ * listing uses this: taking a listing down is a moderation power, editing
+ * someone else's listing is not.
+ */
+export async function requireToolOwnerOrAdmin(
   ctx: AnyCtx & { user: Doc<"users"> },
   toolId: Id<"tools">,
 ): Promise<Doc<"tools">> {

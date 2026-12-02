@@ -30,7 +30,10 @@ const NAV: { href: string; label: string }[] = [
 export function AppShell({ children }: { children: ReactNode }) {
   const current = useCurrentUser();
   const pathname = usePathname();
-  const items = NAV;
+  // The Admin link is shown only to admins so nobody else is offered a page
+  // they cannot use. See the comment above: this is not what protects it.
+  const isAdmin = current.status === "ready" && current.user.role === "admin";
+  const items = isAdmin ? [...NAV, { href: "/admin", label: "Admin" }] : NAV;
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 py-6 font-sans sm:px-6 sm:py-10">

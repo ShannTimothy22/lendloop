@@ -1,0 +1,153 @@
+// The single entry point for defining client-callable Convex functions.
+//
+// This is the ONLY file allowed to import `query` / `mutation` / `action` from
+// `_generated/server` (enforced by ESLint, see eslint.config.mjs). Every other
+// file must pick one of the wrappers below, which forces whoever writes a new
+// function to state its access level by the name they import:
+//
+//   publicQuery                    no auth            (public tool list only)
+//   identityMutation               Clerk identity     (users.store only)
+//   userQuery / userMutation       signed-in user     -> ctx.user
+//   adminQuery / adminMutation     signed-in admin    -> ctx.user
+//
+// Rule: no function ever takes the caller's userId as an argument. The caller
+// is always derived from ctx.auth, which Convex fills in from the verified JWT.
+
+import {
+  customCtx,
+  customMutation,
+  customQuery,
+} from "convex-helpers/server/customFunctions";
+import { ConvexError } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
+import {
+  mutation,
+  query,
+  type MutationCtx,
+  type QueryCtx,
+} from "./_generated/server";
+
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+export type ErrorCode =
+  | "UNAUTHENTICATED" // no valid session, or no users row for it yet
+  | "FORBIDDEN" // signed in, but not allowed to do this
+  | "NOT_FOUND" // the referenced document does not exist
+  | "INVALID_INPUT"; // arguments passed validators but break a business rule
+
+// ConvexError (unlike a plain Error) reaches the client with its `data` intact
+// in production, so the UI can branch on a stable `code`. A plain Error is
+// redacted to "Server Error" in production, which is what we want for bugs but
+// not for expected, user-facing failures.
+export function fail(code: ErrorCode, message: string): never {
+  throw new ConvexError({ code, message });
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+type AnyCtx = QueryCtx | MutationCtx;
+
+/** The verified Clerk identity of the caller, or UNAUTHENTICATED. */
+export async function requireIdentity(ctx: AnyCtx) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (identity === null) {
+    fail("UNAUTHENTICATED", "You must be signed in.");
+  }
+  return identity;
+}
+
+/** The caller's row in `users`, looked up by the JWT's tokenIdentifier. */
+export async function requireUser(ctx: AnyCtx): Promise<Doc<"users">> {
+  const identity = await requireIdentity(ctx);
+  const user = await ctx.db
+    .query("users")
+    .withIndex("by_token", (q) =>
+      q.eq("tokenIdentifier", identity.tokenIdentifier),
+    )
+    .unique();
+  if (user === null) {
+    // Signed in with Clerk but users.store has not run yet.
+    fail("UNAUTHENTICATED", "No user record for this session yet.");
+  }
+  return user;
+}
+
+/** Like requireUser, and the caller's role (read from the DB) must be admin. */
+export async function requireAdmin(ctx: AnyCtx): Promise<Doc<"users">> {
+  const user = await requireUser(ctx);
+  if (user.role !== "admin") {
+    fail("FORBIDDEN", "Admin access required.");
+  }
+  return user;
+}
+
+/**
+ * Loads a tool and checks the caller may modify it: its owner, or an admin.
+ * Takes the ctx produced by userQuery/userMutation, so `ctx.user` is always
+ * the authenticated caller and never a value supplied by the client.
+ *
+ * NOT_FOUND vs FORBIDDEN does reveal whether a tool id exists, which is fine
+ * here because every signed-in user can already list all tools.
+ */
+export async function requireToolOwner(
+  ctx: AnyCtx & { user: Doc<"users"> },
+  toolId: Id<"tools">,
+): Promise<Doc<"tools">> {
+  const tool = await ctx.db.get("tools", toolId);
+  if (tool === null) {
+    fail("NOT_FOUND", "Tool not found.");
+  }
+  if (tool.ownerId !== ctx.user._id && ctx.user.role !== "admin") {
+    fail("FORBIDDEN", "You can only modify your own listings.");
+  }
+  return tool;
+}
+
+// ---------------------------------------------------------------------------
+// Function builders
+// ---------------------------------------------------------------------------
+
+/** No authentication. Only for data that is safe to show to anyone. */
+export const publicQuery = customQuery(
+  query,
+  customCtx(async () => ({})),
+);
+
+/**
+ * Requires a verified Clerk identity but not a users row. Only users.store
+ * uses this, because it is the function that creates the row.
+ */
+export const identityMutation = customMutation(
+  mutation,
+  customCtx(async (ctx: MutationCtx) => ({
+    identity: await requireIdentity(ctx),
+  })),
+);
+
+/** Signed-in user. Adds `ctx.user`. */
+export const userQuery = customQuery(
+  query,
+  customCtx(async (ctx: QueryCtx) => ({ user: await requireUser(ctx) })),
+);
+
+/** Signed-in user. Adds `ctx.user`. */
+export const userMutation = customMutation(
+  mutation,
+  customCtx(async (ctx: MutationCtx) => ({ user: await requireUser(ctx) })),
+);
+
+/** Signed-in admin. Adds `ctx.user`. */
+export const adminQuery = customQuery(
+  query,
+  customCtx(async (ctx: QueryCtx) => ({ user: await requireAdmin(ctx) })),
+);
+
+/** Signed-in admin. Adds `ctx.user`. */
+export const adminMutation = customMutation(
+  mutation,
+  customCtx(async (ctx: MutationCtx) => ({ user: await requireAdmin(ctx) })),
+);

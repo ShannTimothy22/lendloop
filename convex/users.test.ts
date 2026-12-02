@@ -129,6 +129,7 @@ describe("users.store reads name and email from the token claims", () => {
       ...sameUser,
       name: null as unknown as string,
       email: null as unknown as string,
+      emailVerified: true,
     });
 
     await nullClaims.mutation(api.users.store, {});
@@ -137,7 +138,12 @@ describe("users.store reads name and email from the token claims", () => {
     expect(me.name).toBe("Neighbor");
     expect(me).not.toHaveProperty("email");
 
-    const blank = t.withIdentity({ ...sameUser, name: "   ", email: "" });
+    const blank = t.withIdentity({
+      ...sameUser,
+      name: "   ",
+      email: "",
+      emailVerified: true,
+    });
     await blank.mutation(api.users.store, {});
     expect((await blank.query(api.users.me, {})).name).toBe("Neighbor");
   });
@@ -151,6 +157,7 @@ describe("users.store reads name and email from the token claims", () => {
       ...sameUser,
       name: "  Ada Lovelace  ",
       email: "ada@example.com",
+      emailVerified: true,
     });
     expect(await after.mutation(api.users.store, {})).toBe(userId);
 
@@ -175,6 +182,68 @@ describe("users.store reads name and email from the token claims", () => {
 
     const users = await t.run((ctx) => ctx.db.query("users").collect());
     expect(users).toHaveLength(0);
+  });
+});
+
+describe("users.store keeps the email only when Clerk says it is verified", () => {
+  const sameUser = { issuer: "https://clerk.test", subject: "user_456" };
+  const ada = { ...sameUser, name: "Ada", email: "ada@example.com" };
+
+  test("email_verified: true stores the email", async () => {
+    const t = setup();
+    const verified = t.withIdentity({ ...ada, emailVerified: true });
+
+    await verified.mutation(api.users.store, {});
+
+    expect((await verified.query(api.users.me, {})).email).toBe(
+      "ada@example.com",
+    );
+  });
+
+  test("email_verified: false registers the user without an email", async () => {
+    const t = setup();
+    const unverified = t.withIdentity({ ...ada, emailVerified: false });
+
+    await unverified.mutation(api.users.store, {});
+
+    const me = await unverified.query(api.users.me, {});
+    expect(me.name).toBe("Ada");
+    expect(me).not.toHaveProperty("email");
+  });
+
+  test("a missing email_verified claim counts as unverified", async () => {
+    const t = setup();
+    // What the token looks like if the claim is not configured in Clerk.
+    const noClaim = t.withIdentity(ada);
+
+    await noClaim.mutation(api.users.store, {});
+
+    expect(await noClaim.query(api.users.me, {})).not.toHaveProperty("email");
+  });
+
+  test("only the boolean true counts, not a truthy value", async () => {
+    const t = setup();
+    const stringly = t.withIdentity({
+      ...ada,
+      emailVerified: "true" as unknown as boolean,
+    });
+
+    await stringly.mutation(api.users.store, {});
+
+    expect(await stringly.query(api.users.me, {})).not.toHaveProperty("email");
+  });
+
+  test("an email on file is removed once it is no longer verified", async () => {
+    const t = setup();
+    const verified = t.withIdentity({ ...ada, emailVerified: true });
+    const userId = await verified.mutation(api.users.store, {});
+
+    const unverified = t.withIdentity({ ...ada, emailVerified: false });
+    expect(await unverified.mutation(api.users.store, {})).toBe(userId);
+
+    const row = await t.run((ctx) => ctx.db.get("users", userId));
+    expect(row).not.toBeNull();
+    expect(row).not.toHaveProperty("email");
   });
 });
 

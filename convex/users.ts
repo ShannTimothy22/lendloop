@@ -51,7 +51,23 @@ export const store = identityMutation({
       claimString(identity.nickname) ??
       "Neighbor"
     ).slice(0, USER_NAME_MAX);
-    const email = claimString(identity.email);
+    // The email is where notifications will be sent, so it is kept only when
+    // Clerk asserts it is verified. The check is strictly `=== true`: a missing
+    // claim, false, or a stringly "true" all count as unverified. Failing
+    // closed means a misconfigured token leaves the user without an email
+    // rather than with one we cannot vouch for. If a stored email later stops
+    // being verified, the patch below removes it.
+    //
+    // TODO(n8n-step): "no email on file" must never fail silently. When a
+    // notification or reminder has no verified email to send to, the dispatch
+    // code must record an automationEvents row with status "skipped" and
+    // reason "NO_VERIFIED_EMAIL" instead of dropping it (see the note in
+    // convex/schema.ts). Until then the only signal is the header warning in
+    // src/components/AuthControls.tsx.
+    const email =
+      identity.emailVerified === true
+        ? claimString(identity.email)
+        : undefined;
 
     const existing = await ctx.db
       .query("users")

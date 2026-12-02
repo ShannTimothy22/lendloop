@@ -28,6 +28,7 @@ export async function signIn(t: TestBackend, name: string) {
     name,
     subject: `clerk|${name}`,
     email: `${name.toLowerCase()}@example.com`,
+    emailVerified: true,
   });
   const userId: Id<"users"> = await as.mutation(api.users.store, {});
   return { as, userId };

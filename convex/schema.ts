@@ -29,6 +29,8 @@ export default defineSchema({
     // function arguments.
     tokenIdentifier: v.string(),
     name: v.string(),
+    // Present only when Clerk reported the address as verified (see
+    // users.store). Absent means "do not send this user anything".
     email: v.optional(v.string()),
     // Authorization data lives server-side only. No public function accepts
     // `role` or `trustedLender` for the caller's own row.
@@ -45,4 +47,10 @@ export default defineSchema({
   }).index("by_category", ["category"]),
 
   // loans and automationEvents are added together with their features.
+  //
+  // TODO(n8n-step): automationEvents needs a status that includes "skipped"
+  // plus a machine-readable reason, starting with "NO_VERIFIED_EMAIL" for a
+  // recipient whose users row has no email. A notification that cannot be
+  // delivered is recorded as skipped, never silently dropped, so it shows up
+  // in the loan's automation activity and to admins.
 });

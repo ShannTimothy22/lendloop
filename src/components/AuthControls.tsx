@@ -58,16 +58,34 @@ export function AuthControls() {
     );
   }
 
+  // The server stores an email only when Clerk reports it as verified, so a
+  // missing email here means notifications have nowhere to go. Say so instead
+  // of letting the user find out when a reminder never arrives.
+  const hasVerifiedEmail = current.user.email !== undefined;
+
   return (
-    <div className="flex items-center gap-3 text-sm">
-      <span className="max-w-40 truncate font-medium" title={current.user.name}>
-        {current.user.name}
-      </span>
-      <SignOutButton>
-        <button type="button" className={quietButton}>
-          Sign out
-        </button>
-      </SignOutButton>
+    <div className="flex flex-col items-end gap-1.5 text-sm">
+      <div className="flex items-center gap-3">
+        <span
+          className="max-w-40 truncate font-medium"
+          title={current.user.name}
+        >
+          {current.user.name}
+        </span>
+        <SignOutButton>
+          <button type="button" className={quietButton}>
+            Sign out
+          </button>
+        </SignOutButton>
+      </div>
+      {!hasVerifiedEmail && (
+        <p
+          role="status"
+          className="rounded-md bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+        >
+          No verified email on file. Notifications can&apos;t reach you.
+        </p>
+      )}
     </div>
   );
 }

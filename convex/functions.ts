@@ -36,7 +36,9 @@ export type ErrorCode =
   | "NOT_REGISTERED" // valid session, but users.store has not created the row yet
   | "FORBIDDEN" // signed in, but not allowed to do this
   | "NOT_FOUND" // the referenced document does not exist
-  | "INVALID_INPUT"; // arguments passed validators but break a business rule
+  | "INVALID_INPUT" // arguments passed validators but break a business rule
+  | "INVALID_STATE" // the loan is not in a status that allows this change
+  | "CONFLICT"; // valid on its own, but clashes with existing data (e.g. dates)
 
 // ConvexError (unlike a plain Error) reaches the client with its `data` intact
 // in production, so the UI can branch on a stable `code`. A plain Error is

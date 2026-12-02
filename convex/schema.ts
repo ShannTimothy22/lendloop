@@ -22,6 +22,14 @@ export const toolConditionValidator = v.union(
   v.literal("worn"),
 );
 
+export const loanStatusValidator = v.union(
+  v.literal("requested"),
+  v.literal("approved"),
+  v.literal("declined"),
+  v.literal("cancelled"),
+  v.literal("returned"),
+);
+
 export default defineSchema({
   users: defineTable({
     // `iss` + `sub` of the Clerk JWT. This is the only link between a signed-in
@@ -44,9 +52,35 @@ export default defineSchema({
     category: toolCategoryValidator,
     condition: toolConditionValidator,
     description: v.string(),
-  }).index("by_category", ["category"]),
+  })
+    .index("by_category", ["category"])
+    .index("by_owner", ["ownerId"]),
 
-  // loans and automationEvents are added together with their features.
+  loans: defineTable({
+    toolId: v.id("tools"),
+    // Both parties are fixed when the request is created and never change.
+    // borrowerId is the authenticated caller of loans.request; ownerId is
+    // copied from the tool at that moment, so every later permission check
+    // ("is the caller this loan's owner / borrower?") reads the loan itself
+    // and does not depend on the tool still existing.
+    borrowerId: v.id("users"),
+    ownerId: v.id("users"),
+    // Calendar days as "YYYY-MM-DD", both inclusive. Stored as strings because
+    // a loan is about days, not instants: there is no time zone to get wrong,
+    // and this format sorts and compares correctly as plain text.
+    startDate: v.string(),
+    endDate: v.string(),
+    // Only ever written by transitionLoan in convex/loanStatus.ts.
+    status: loanStatusValidator,
+  })
+    // toolId + status: "the approved loans of this tool" is one index range,
+    // which is what the overlap check reads.
+    .index("by_tool", ["toolId", "status"])
+    .index("by_borrower", ["borrowerId"])
+    .index("by_owner", ["ownerId"])
+    .index("by_status", ["status"]),
+
+  // automationEvents is added together with the n8n workflows.
   //
   // TODO(n8n-step): automationEvents needs a status that includes "skipped"
   // plus a machine-readable reason, starting with "NO_VERIFIED_EMAIL" for a

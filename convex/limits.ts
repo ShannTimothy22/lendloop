@@ -6,3 +6,6 @@
 // stop the user typing too much; it is a convenience, not a control.
 export const TOOL_NAME_MAX = 80;
 export const TOOL_DESCRIPTION_MAX = 500;
+
+/** Longest loan, counting both the start and the end day. */
+export const MAX_LOAN_DAYS = 30;

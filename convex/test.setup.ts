@@ -39,6 +39,25 @@ export async function makeAdmin(t: TestBackend, userId: Id<"users">) {
   await t.mutation(internal.users.setRole, { userId, role: "admin" });
 }
 
+/**
+ * A small neighborhood used by the loan tests: Alice owns a drill, Bob wants
+ * to borrow it, Carol is an uninvolved neighbor and Dana is an admin.
+ */
+export async function seedWorld(t: TestBackend) {
+  const alice = await signIn(t, "Alice");
+  const bob = await signIn(t, "Bob");
+  const carol = await signIn(t, "Carol");
+  const dana = await signIn(t, "Dana");
+  await makeAdmin(t, dana.userId);
+  const drillId = await alice.as.mutation(api.tools.create, {
+    name: "Drill",
+    category: "power_tools",
+    condition: "good",
+    description: "18V cordless",
+  });
+  return { alice, bob, carol, dana, drillId };
+}
+
 /** Asserts a call is rejected with our ConvexError carrying this code. */
 export async function expectCode(promise: Promise<unknown>, code: ErrorCode) {
   const error = await promise.then(

@@ -97,4 +97,9 @@ describe("only loanStatus.ts changes a loan", () => {
       "./loanStatus.ts",
     ]);
   });
+
+  test("loans are created only in loans.ts and deleted nowhere", () => {
+    expect(filesMatching(/\.insert\(\s*"loans"/)).toEqual(["./loans.ts"]);
+    expect(filesMatching(/\.delete\(\s*"loans"/)).toEqual([]);
+  });
 });

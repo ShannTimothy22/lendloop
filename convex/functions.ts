@@ -112,6 +112,45 @@ export async function requireToolOwner(
   return tool;
 }
 
+/**
+ * Loads a loan and checks the caller is the OWNER of the lent tool. Used for
+ * approve, decline and markReturned.
+ *
+ * The check compares against loan.ownerId, which was copied from the tool by
+ * the server when the request was created; nothing the client sends is used
+ * to decide who the owner is. Admins are deliberately not let through here:
+ * the admin role can view loans and remove listings, not make lending
+ * decisions on someone else's behalf.
+ */
+export async function requireLoanOwner(
+  ctx: AnyCtx & { user: Doc<"users"> },
+  loanId: Id<"loans">,
+): Promise<Doc<"loans">> {
+  const loan = await ctx.db.get("loans", loanId);
+  if (loan === null) {
+    fail("NOT_FOUND", "Loan not found.");
+  }
+  if (loan.ownerId !== ctx.user._id) {
+    fail("FORBIDDEN", "Only the tool's owner can do this.");
+  }
+  return loan;
+}
+
+/** Loads a loan and checks the caller is its BORROWER. Used for cancel. */
+export async function requireLoanBorrower(
+  ctx: AnyCtx & { user: Doc<"users"> },
+  loanId: Id<"loans">,
+): Promise<Doc<"loans">> {
+  const loan = await ctx.db.get("loans", loanId);
+  if (loan === null) {
+    fail("NOT_FOUND", "Loan not found.");
+  }
+  if (loan.borrowerId !== ctx.user._id) {
+    fail("FORBIDDEN", "Only the person who made this request can do this.");
+  }
+  return loan;
+}
+
 // ---------------------------------------------------------------------------
 // Function builders
 // ---------------------------------------------------------------------------

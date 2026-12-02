@@ -12,6 +12,7 @@ import type * as dates from "../dates.js";
 import type * as functions from "../functions.js";
 import type * as limits from "../limits.js";
 import type * as loanStatus from "../loanStatus.js";
+import type * as loans from "../loans.js";
 import type * as tools from "../tools.js";
 import type * as users from "../users.js";
 
@@ -26,6 +27,7 @@ declare const fullApi: ApiFromModules<{
   functions: typeof functions;
   limits: typeof limits;
   loanStatus: typeof loanStatus;
+  loans: typeof loans;
   tools: typeof tools;
   users: typeof users;
 }>;

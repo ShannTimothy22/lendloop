@@ -16,7 +16,7 @@ from each other, and get automated notifications and reminders handled by n8n.
 
 - Next.js (App Router), TypeScript, Tailwind — scaffolded with create-next-app, `src/` dir, `@/*` alias
 - Clerk for auth (app created: Email + Google sign-in, "Consumer" type, no Organizations)
-- Convex for data + backend logic (Clerk ↔ Convex via Clerk JWT, `convex/auth.config.ts`)
+- Convex for data + backend logic (Clerk ↔ Convex via Clerk JWT, `convex/auth.config.ts` reads `CLERK_FRONTEND_API_URL`, already set in the Convex dashboard; Clerk Convex integration enabled, dev instance)
 - n8n self-hosted via Docker (docker-compose in repo)
 - Read the version-specific docs in `node_modules/` before writing framework code (Next 16, Clerk v7, Convex 1.x)
 

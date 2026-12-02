@@ -35,10 +35,32 @@ describe("authentication is required", () => {
     expect(tools.map((tool) => tool.name)).toEqual(["Drill"]);
   });
 
-  test("a Clerk identity without a users row is not enough for userQuery", async () => {
+  test("a Clerk identity without a users row gets NOT_REGISTERED, not data", async () => {
     const t = setup();
     const stranger = t.withIdentity({ name: "Stranger" });
-    await expectCode(stranger.query(api.users.me, {}), "UNAUTHENTICATED");
+
+    await expectCode(stranger.query(api.users.me, {}), "NOT_REGISTERED");
+    await expectCode(
+      stranger.mutation(api.tools.create, {
+        name: "Ladder",
+        category: "other",
+        condition: "good",
+        description: "",
+      }),
+      "NOT_REGISTERED",
+    );
+    // Admin functions fail the same way: there is no row to read a role from.
+    await expectCode(
+      stranger.mutation(api.users.setTrustedLender, {
+        targetUserId: (await signIn(t, "Bob")).userId,
+        trusted: true,
+      }),
+      "NOT_REGISTERED",
+    );
+
+    // Once users.store has run, the same identity is let through.
+    await stranger.mutation(api.users.store, {});
+    expect((await stranger.query(api.users.me, {})).name).toBe("Stranger");
   });
 });
 

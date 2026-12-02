@@ -32,7 +32,8 @@ import {
 // ---------------------------------------------------------------------------
 
 export type ErrorCode =
-  | "UNAUTHENTICATED" // no valid session, or no users row for it yet
+  | "UNAUTHENTICATED" // no valid Clerk session: the client must sign in
+  | "NOT_REGISTERED" // valid session, but users.store has not created the row yet
   | "FORBIDDEN" // signed in, but not allowed to do this
   | "NOT_FOUND" // the referenced document does not exist
   | "INVALID_INPUT"; // arguments passed validators but break a business rule
@@ -70,8 +71,10 @@ export async function requireUser(ctx: AnyCtx): Promise<Doc<"users">> {
     )
     .unique();
   if (user === null) {
-    // Signed in with Clerk but users.store has not run yet.
-    fail("UNAUTHENTICATED", "No user record for this session yet.");
+    // Signed in with Clerk, but users.store has not run yet. This gets its own
+    // code because the fix is different: the client should call users.store
+    // and retry, not send the person back to the sign-in page.
+    fail("NOT_REGISTERED", "No user record for this session yet.");
   }
   return user;
 }

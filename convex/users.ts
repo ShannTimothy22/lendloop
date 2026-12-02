@@ -1,0 +1,110 @@
+import { v } from "convex/values";
+// internalMutation is not client-callable, so it is not one of the restricted
+// builders and can be imported directly.
+import { internalMutation } from "./_generated/server";
+import {
+  adminMutation,
+  fail,
+  identityMutation,
+  userQuery,
+} from "./functions";
+import { roleValidator } from "./schema";
+
+/**
+ * Called by the client right after sign-in. Creates the caller's users row,
+ * or refreshes name/email on an existing one.
+ *
+ * It takes NO arguments: everything is read from the verified JWT. `role` is
+ * hard-coded to "user" on create and never touched on update, so there is no
+ * input a client could send to make themselves an admin. Because `args` is an
+ * empty object validator, Convex rejects a call like store({ role: "admin" })
+ * before this handler even runs.
+ */
+export const store = identityMutation({
+  args: {},
+  returns: v.id("users"),
+  handler: async (ctx) => {
+    const { identity } = ctx;
+    const name = identity.name ?? identity.nickname ?? "Neighbor";
+    const email = identity.email;
+
+    const existing = await ctx.db
+      .query("users")
+      .withIndex("by_token", (q) =>
+        q.eq("tokenIdentifier", identity.tokenIdentifier),
+      )
+      .unique();
+
+    if (existing !== null) {
+      if (existing.name !== name || existing.email !== email) {
+        await ctx.db.patch("users", existing._id, { name, email });
+      }
+      return existing._id;
+    }
+
+    return await ctx.db.insert("users", {
+      tokenIdentifier: identity.tokenIdentifier,
+      name,
+      email,
+      role: "user",
+      trustedLender: false,
+    });
+  },
+});
+
+/**
+ * The caller's own profile. Returns an explicit projection: tokenIdentifier
+ * stays on the server because the client has no use for it.
+ */
+export const me = userQuery({
+  args: {},
+  returns: v.object({
+    _id: v.id("users"),
+    name: v.string(),
+    email: v.optional(v.string()),
+    role: roleValidator,
+    trustedLender: v.boolean(),
+  }),
+  handler: async (ctx) => {
+    const { _id, name, email, role, trustedLender } = ctx.user;
+    return { _id, name, email, role, trustedLender };
+  },
+});
+
+/**
+ * Admin only. `targetUserId` is the lender being marked, not the caller: the
+ * caller (and the proof that they are an admin) comes from ctx.auth via
+ * adminMutation.
+ */
+export const setTrustedLender = adminMutation({
+  args: { targetUserId: v.id("users"), trusted: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const target = await ctx.db.get("users", args.targetUserId);
+    if (target === null) {
+      fail("NOT_FOUND", "User not found.");
+    }
+    await ctx.db.patch("users", target._id, { trustedLender: args.trusted });
+    return null;
+  },
+});
+
+/**
+ * Bootstrap / break-glass role change. This is an INTERNAL mutation: it is not
+ * part of the public API, so no browser or HTTP client can call it. It can
+ * only be run by someone with deploy access to the Convex project:
+ *
+ *   npx convex run users:setRole '{"userId":"<id from dashboard>","role":"admin"}'
+ */
+export const setRole = internalMutation({
+  args: { userId: v.id("users"), role: roleValidator },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const target = await ctx.db.get("users", args.userId);
+    if (target === null) {
+      fail("NOT_FOUND", "User not found.");
+    }
+    await ctx.db.patch("users", target._id, { role: args.role });
+    return null;
+  },
+});

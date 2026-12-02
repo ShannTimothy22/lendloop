@@ -9,7 +9,9 @@ import { useCurrentUser } from "./CurrentUserProvider";
 import { buttonClass } from "./ui/Button";
 import { EmptyState, LoadingRows } from "./ui/States";
 
-const NAV: { href: string; label: string }[] = [];
+const NAV: { href: string; label: string }[] = [
+  { href: "/browse", label: "Browse" },
+];
 
 /**
  * Frame for the signed-in pages: header, section navigation, and a gate that

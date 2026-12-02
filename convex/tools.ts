@@ -18,6 +18,8 @@ import {
   bookedRangesByTool,
   dayRangeValidator,
   displayName,
+  ownOpenRequestsByTool,
+  ownRequestValidator,
   usersById,
 } from "./views";
 
@@ -66,6 +68,10 @@ export const listPublic = publicQuery({
  * else: no email, no user id. `isMine` is computed here so the client can hide
  * "Request" on the caller's own tools without being told who owns the rest.
  * bookedRanges are dates only; who is borrowing is not part of a listing.
+ * myOpenRequests is the one exception to "no people": it is the caller's own
+ * open requests for the tool, so the card can say "you requested these days".
+ * It is read by the caller's id from the session, so it can only ever contain
+ * their own, and it too is just dates and a status.
  */
 export const list = userQuery({
   args: { category: v.optional(toolCategoryValidator) },
@@ -81,6 +87,7 @@ export const list = userQuery({
       isMine: v.boolean(),
       availability: availabilityValidator,
       bookedRanges: v.array(dayRangeValidator),
+      myOpenRequests: v.array(ownRequestValidator),
     }),
   ),
   handler: async (ctx, args) => {
@@ -98,6 +105,7 @@ export const list = userQuery({
       tools.map((tool) => tool.ownerId),
     );
     const booked = await bookedRangesByTool(ctx);
+    const mine = await ownOpenRequestsByTool(ctx, ctx.user._id);
 
     return tools.map((tool) => {
       const owner = owners.get(tool.ownerId);
@@ -113,6 +121,7 @@ export const list = userQuery({
         isMine: tool.ownerId === ctx.user._id,
         availability: availabilityOf(bookedRanges),
         bookedRanges,
+        myOpenRequests: mine.get(tool._id) ?? [],
       };
     });
   },

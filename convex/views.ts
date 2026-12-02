@@ -54,6 +54,47 @@ export async function bookedRangesByTool(
   return byTool;
 }
 
+export const ownRequestValidator = v.object({
+  startDate: v.string(),
+  endDate: v.string(),
+  status: v.union(v.literal("requested"), v.literal("approved")),
+});
+
+type OwnRequest = DayRange & { status: "requested" | "approved" };
+
+/**
+ * The given user's own open requests (requested or approved), per tool,
+ * earliest first. Read through the by_borrower index, so the only loans ever
+ * loaded are that user's: other borrowers' requests cannot end up in the
+ * result by mistake. Callers pass ctx.user._id, never an id from the client.
+ */
+export async function ownOpenRequestsByTool(
+  ctx: QueryCtx,
+  userId: Id<"users">,
+): Promise<Map<Id<"tools">, OwnRequest[]>> {
+  const mine = await ctx.db
+    .query("loans")
+    .withIndex("by_borrower", (q) => q.eq("borrowerId", userId))
+    .collect();
+  const byTool = new Map<Id<"tools">, OwnRequest[]>();
+  for (const loan of mine) {
+    if (loan.status !== "requested" && loan.status !== "approved") {
+      continue;
+    }
+    const requests = byTool.get(loan.toolId) ?? [];
+    requests.push({
+      startDate: loan.startDate,
+      endDate: loan.endDate,
+      status: loan.status,
+    });
+    byTool.set(loan.toolId, requests);
+  }
+  for (const requests of byTool.values()) {
+    requests.sort((a, b) => a.startDate.localeCompare(b.startDate));
+  }
+  return byTool;
+}
+
 /** Loads each distinct user once. */
 export async function usersById(
   ctx: QueryCtx,

@@ -97,6 +97,7 @@ function RequestForm({
       <DateRangePicker
         today={today}
         bookedRanges={tool.bookedRanges}
+        ownRanges={tool.myOpenRequests}
         maxDays={MAX_LOAN_DAYS}
         value={selection}
         onChange={(next) => {

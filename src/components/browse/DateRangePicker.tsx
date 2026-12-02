@@ -19,8 +19,9 @@ const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
  * A small calendar for picking an inclusive date range.
  *
  * Days that cannot be requested are disabled: days before today, days inside
- * an already approved loan, and, once a start day is picked, anything that
- * would make the range cross a booked day or exceed the maximum length.
+ * an already approved loan, days the viewer has already asked for themselves
+ * (shown in their own color), and, once a start day is picked, anything that
+ * would make the range cross one of those or exceed the maximum length.
  *
  * This only prevents picking a range that is certain to be refused. It is not
  * what enforces the rules: the same checks run in loans.request on the
@@ -30,12 +31,15 @@ const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 export function DateRangePicker({
   today,
   bookedRanges,
+  ownRanges,
   maxDays,
   value,
   onChange,
 }: {
   today: string;
   bookedRanges: DayRange[];
+  /** The viewer's own open requests for this tool. */
+  ownRanges: DayRange[];
   maxDays: number;
   value: Selection;
   onChange: (next: Selection) => void;
@@ -45,16 +49,19 @@ export function DateRangePicker({
     return { year, monthIndex: month - 1 };
   });
 
-  const isBooked = (day: string) =>
-    bookedRanges.some((r) => r.startDate <= day && day <= r.endDate);
+  const within = (ranges: DayRange[], day: string) =>
+    ranges.some((r) => r.startDate <= day && day <= r.endDate);
+  const isOwn = (day: string) => within(ownRanges, day);
+  const isBooked = (day: string) => within(bookedRanges, day);
+  const blockedRanges = [...bookedRanges, ...ownRanges];
 
   // With a start picked and no end yet, the end may go no further than the
-  // length limit or the day before the next booking, whichever comes first.
+  // length limit or the day before the next blocked day, whichever is first.
   const picking = value.start !== null && value.end === null;
   let lastEnd: string | null = null;
   if (value.start !== null) {
     lastEnd = addDays(value.start, maxDays - 1);
-    for (const range of bookedRanges) {
+    for (const range of blockedRanges) {
       if (range.startDate > value.start && range.startDate <= lastEnd) {
         lastEnd = addDays(range.startDate, -1);
       }
@@ -62,7 +69,7 @@ export function DateRangePicker({
   }
 
   function isDisabled(day: string) {
-    if (day < today || isBooked(day)) return true;
+    if (day < today || isBooked(day) || isOwn(day)) return true;
     return picking && lastEnd !== null && day > lastEnd;
   }
 
@@ -121,7 +128,10 @@ export function DateRangePicker({
           if (day === null) {
             return <span key={`blank-${index}`} />;
           }
-          const booked = isBooked(day);
+          const own = isOwn(day);
+          // A day in the viewer's own approved loan is also "booked"; it is
+          // shown as theirs.
+          const booked = isBooked(day) && !own;
           const disabled = isDisabled(day);
           const isEdge = day === value.start || day === value.end;
           const inRange =
@@ -134,6 +144,9 @@ export function DateRangePicker({
           if (isEdge) look = "bg-emerald-600 font-semibold text-white";
           else if (inRange)
             look = "bg-emerald-100 dark:bg-emerald-900 dark:text-emerald-50";
+          else if (own)
+            look =
+              "bg-sky-100 font-medium text-sky-800 dark:bg-sky-950 dark:text-sky-300";
           else if (booked)
             look =
               "bg-zinc-100 text-zinc-400 line-through dark:bg-zinc-800 dark:text-zinc-500";
@@ -144,7 +157,7 @@ export function DateRangePicker({
               type="button"
               disabled={disabled}
               aria-pressed={isEdge || inRange}
-              aria-label={`${formatDay(day)}${booked ? ", booked" : ""}`}
+              aria-label={`${formatDay(day)}${own ? ", your request" : booked ? ", booked" : ""}`}
               onClick={() => pick(day)}
               className={`flex aspect-square min-h-9 items-center justify-center rounded-md text-sm disabled:cursor-not-allowed ${look} ${
                 day === today && !isEdge ? "ring-1 ring-emerald-600" : ""
@@ -157,9 +170,17 @@ export function DateRangePicker({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-600 dark:text-zinc-400">
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block size-3 rounded-sm bg-zinc-200 dark:bg-zinc-700" />
-          Booked
+        <span className="flex items-center gap-3">
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block size-3 rounded-sm bg-zinc-200 dark:bg-zinc-700" />
+            Booked
+          </span>
+          {ownRanges.length > 0 && (
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block size-3 rounded-sm bg-sky-200 dark:bg-sky-800" />
+              Yours
+            </span>
+          )}
         </span>
         <span aria-live="polite" className="font-medium text-foreground">
           {value.start === null && "Pick a start date"}

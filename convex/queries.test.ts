@@ -73,11 +73,53 @@ describe("tools.list", () => {
         "condition",
         "description",
         "isMine",
+        "myOpenRequests",
         "name",
         "ownerName",
         "ownerTrusted",
       ]);
     }
+  });
+
+  test("myOpenRequests holds only the caller's own open requests, as dates and status", async () => {
+    const { alice, bob, carol, dana, drillId, tentId } = await seedLoans();
+    const openRequests = async (
+      person: typeof alice,
+      toolId: typeof drillId,
+    ) =>
+      (await person.as.query(api.tools.list, {})).find(
+        (tool) => tool._id === toolId,
+      )?.myOpenRequests;
+
+    // The drill has Bob's approved loan and Carol's pending request. Each of
+    // them sees their own and not the other's.
+    expect(await openRequests(bob, drillId)).toEqual([
+      { startDate: "2026-06-20", endDate: "2026-06-22", status: "approved" },
+    ]);
+    expect(await openRequests(carol, drillId)).toEqual([
+      { startDate: "2026-06-25", endDate: "2026-06-26", status: "requested" },
+    ]);
+    // Someone with no request sees none, and so does the owner: requests made
+    // BY others on your tool are not "your requests".
+    expect(await openRequests(dana, drillId)).toEqual([]);
+    expect(await openRequests(alice, drillId)).toEqual([]);
+    expect(await openRequests(alice, tentId)).toEqual([
+      { startDate: "2026-06-18", endDate: "2026-06-19", status: "requested" },
+    ]);
+  });
+
+  test("myOpenRequests drops a request once it is closed", async () => {
+    const { alice, bob, carol, drillId, approved, pending } = await seedLoans();
+    const drillFor = async (person: typeof alice) =>
+      (await person.as.query(api.tools.list, {})).find(
+        (tool) => tool._id === drillId,
+      );
+
+    await carol.as.mutation(api.loans.cancel, { loanId: pending });
+    expect((await drillFor(carol))?.myOpenRequests).toEqual([]);
+
+    await alice.as.mutation(api.loans.markReturned, { loanId: approved });
+    expect((await drillFor(bob))?.myOpenRequests).toEqual([]);
   });
 
   test("shows the owner's name and trusted badge, and which tools are mine", async () => {

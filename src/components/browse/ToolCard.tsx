@@ -50,6 +50,41 @@ export function BookedDates({ ranges }: { ranges: DayRange[] }) {
   );
 }
 
+/**
+ * The viewer's own open requests for this tool, so they can see at a glance
+ * that they already asked (and are not tempted to ask again). The server
+ * sends only the viewer's own requests here; nobody else's are in the data.
+ */
+function MyRequestLines({
+  requests,
+  today,
+}: {
+  requests: BoardTool["myOpenRequests"];
+  today: string;
+}) {
+  if (requests.length === 0) {
+    return null;
+  }
+  return (
+    <ul className="space-y-1.5 rounded-md bg-sky-50 px-3 py-2 text-sm text-sky-900 dark:bg-sky-950 dark:text-sky-200">
+      {requests.map((request) => {
+        const dates = formatRange(request.startDate, request.endDate);
+        let text: string;
+        if (request.status === "requested") {
+          text = `You requested ${dates} · Pending`;
+        } else if (request.endDate < today) {
+          text = `You had this until ${formatDay(request.endDate)}. Please return it.`;
+        } else if (request.startDate <= today) {
+          text = `You have this until ${formatDay(request.endDate)}`;
+        } else {
+          text = `You have this ${dates} · Approved`;
+        }
+        return <li key={request.startDate}>{text}</li>;
+      })}
+    </ul>
+  );
+}
+
 export function ToolCard({
   tool,
   today,
@@ -78,6 +113,8 @@ export function ToolCard({
         <p className="text-sm break-words">{tool.description}</p>
       )}
       <BookedDates ranges={tool.bookedRanges} />
+
+      <MyRequestLines requests={tool.myOpenRequests} today={today} />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="flex min-w-0 flex-wrap items-center gap-2 text-sm">

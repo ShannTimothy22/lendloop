@@ -1,0 +1,144 @@
+"use client";
+
+import { useMutation } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
+import { useState } from "react";
+import { api } from "../../../convex/_generated/api";
+import { useUserQuery } from "@/components/CurrentUserProvider";
+import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/Dialog";
+import { EmptyState, LoadingRows, PageHeading } from "@/components/ui/States";
+import { formatDay } from "@/lib/days";
+import { useAsyncAction } from "@/lib/useAsyncAction";
+import { useToday } from "@/lib/useToday";
+import { LoanCard, byUrgency, isOverdue } from "./LoanCard";
+
+export type IncomingLoan = FunctionReturnType<
+  typeof api.loans.incoming
+>[number];
+
+export function IncomingView() {
+  const loans = useUserQuery(api.loans.incoming);
+  const today = useToday();
+  return (
+    <>
+      <PageHeading title="Incoming requests">
+        Neighbors asking to borrow your tools. You decide, and you confirm when
+        a tool is back.
+      </PageHeading>
+      <IncomingList loans={loans} today={today} />
+    </>
+  );
+}
+
+export function IncomingList({
+  loans,
+  today,
+}: {
+  loans: IncomingLoan[] | undefined;
+  today: string | null;
+}) {
+  if (loans === undefined || today === null) {
+    return <LoadingRows />;
+  }
+  if (loans.length === 0) {
+    return (
+      <EmptyState title="No requests yet">
+        When a neighbor asks to borrow one of your tools, it shows up here.
+      </EmptyState>
+    );
+  }
+  return (
+    <ul className="space-y-3">
+      {byUrgency(loans).map((loan) => (
+        <IncomingRow key={loan._id} loan={loan} today={today} />
+      ))}
+    </ul>
+  );
+}
+
+function noteFor(loan: IncomingLoan, today: string): string | undefined {
+  if (loan.status === "requested") {
+    return `${loan.borrowerName} is waiting for your answer.`;
+  }
+  if (isOverdue(loan, today)) {
+    return `Due back on ${formatDay(loan.endDate)}. Nobody else can book this tool until you mark it returned.`;
+  }
+  if (loan.status === "approved") {
+    return `With ${loan.borrowerName} until ${formatDay(loan.endDate)}. Mark it returned once you have it back.`;
+  }
+  return undefined;
+}
+
+function IncomingRow({ loan, today }: { loan: IncomingLoan; today: string }) {
+  const approveLoan = useMutation(api.loans.approve);
+  const declineLoan = useMutation(api.loans.decline);
+  const markReturned = useMutation(api.loans.markReturned);
+  // One action at a time per row; its error (for example "already booked for
+  // some of those days" on approve) is shown on the row.
+  const action = useAsyncAction();
+  const decline = useAsyncAction();
+  const [confirming, setConfirming] = useState(false);
+  const busy = action.pending !== null || decline.pending !== null;
+  const args = { loanId: loan._id };
+
+  return (
+    <LoanCard
+      toolName={loan.toolName}
+      people={`Requested by ${loan.borrowerName}`}
+      startDate={loan.startDate}
+      endDate={loan.endDate}
+      status={loan.status}
+      overdue={isOverdue(loan, today)}
+      note={noteFor(loan, today)}
+      error={action.error}
+    >
+      {loan.status === "requested" && (
+        <>
+          <Button
+            variant="danger"
+            disabled={busy}
+            onClick={() => {
+              decline.clearError();
+              setConfirming(true);
+            }}
+          >
+            Decline
+          </Button>
+          <Button
+            variant="primary"
+            disabled={busy}
+            pending={action.pending === "approve"}
+            pendingLabel="Approving…"
+            onClick={() => action.run("approve", () => approveLoan(args))}
+          >
+            Approve
+          </Button>
+          <ConfirmDialog
+            open={confirming}
+            title="Decline this request?"
+            confirmLabel="Decline request"
+            pendingLabel="Declining…"
+            pending={decline.pending !== null}
+            error={decline.error}
+            onCancel={() => setConfirming(false)}
+            onConfirm={() => decline.run("decline", () => declineLoan(args))}
+          >
+            {loan.borrowerName} will be told no. A declined request can&apos;t
+            be reopened; they would have to ask again.
+          </ConfirmDialog>
+        </>
+      )}
+      {loan.status === "approved" && (
+        <Button
+          variant="primary"
+          pending={action.pending === "returned"}
+          pendingLabel="Saving…"
+          onClick={() => action.run("returned", () => markReturned(args))}
+        >
+          Mark as returned
+        </Button>
+      )}
+    </LoanCard>
+  );
+}

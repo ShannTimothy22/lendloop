@@ -13,6 +13,7 @@ const NAV: { href: string; label: string }[] = [
   { href: "/browse", label: "Browse" },
   { href: "/listings", label: "My listings" },
   { href: "/requests", label: "My requests" },
+  { href: "/incoming", label: "Incoming" },
 ];
 
 /**

@@ -54,7 +54,10 @@ export async function transitionLoan(
       `A loan that is ${loan.status} cannot become ${to}.`,
     );
   }
-  await ctx.db.patch("loans", loan._id, { status: to });
+  await ctx.db.patch("loans", loan._id, {
+    status: to,
+    statusChangedAt: Date.now(),
+  });
 
   // TODO(n8n-step): the single hook for the request-notification workflow.
   // Schedule the signed webhook here (ctx.scheduler.runAfter(0, ...)) with

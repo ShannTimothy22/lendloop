@@ -4,8 +4,9 @@ import { SignInButton } from "@clerk/nextjs";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
+import { api } from "../../convex/_generated/api";
 import { AuthControls } from "./AuthControls";
-import { useCurrentUser } from "./CurrentUserProvider";
+import { useCurrentUser, useUserQuery } from "./CurrentUserProvider";
 import { buttonClass } from "./ui/Button";
 import { EmptyState, LoadingRows } from "./ui/States";
 
@@ -35,6 +36,21 @@ export function AppShell({ children }: { children: ReactNode }) {
   const isAdmin = current.status === "ready" && current.user.role === "admin";
   const items = isAdmin ? [...NAV, { href: "/admin", label: "Admin" }] : NAV;
 
+  // Two counts for the signed-in user, kept live by Convex. The server works
+  // them out from the session, so they are this user's and nobody else's.
+  const counts = useUserQuery(api.loans.navCounts);
+  const badges: Record<string, { count: number; meaning: string } | undefined> =
+    {
+      "/incoming": {
+        count: counts?.incomingPending ?? 0,
+        meaning: "waiting for your answer",
+      },
+      "/requests": {
+        count: counts?.requestUpdates ?? 0,
+        meaning: "updated since you last looked",
+      },
+    };
+
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 py-6 font-sans sm:px-6 sm:py-10">
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -50,18 +66,25 @@ export function AppShell({ children }: { children: ReactNode }) {
           <ul className="flex min-w-max gap-1 border-b border-zinc-200 dark:border-zinc-800">
             {items.map((item) => {
               const active = pathname === item.href;
+              const badge = badges[item.href];
               return (
                 <li key={item.href}>
                   <Link
                     href={item.href}
                     aria-current={active ? "page" : undefined}
-                    className={`block border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap transition-colors ${
+                    className={`flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap transition-colors ${
                       active
                         ? "border-emerald-600 text-emerald-700 dark:text-emerald-400"
                         : "border-transparent text-zinc-600 hover:text-foreground dark:text-zinc-400"
                     }`}
                   >
                     {item.label}
+                    {badge && badge.count > 0 && (
+                      <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-xs leading-5 font-semibold text-black">
+                        {badge.count}
+                        <span className="sr-only"> {badge.meaning}</span>
+                      </span>
+                    )}
                   </Link>
                 </li>
               );

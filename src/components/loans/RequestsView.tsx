@@ -3,7 +3,7 @@
 import { useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import { useUserQuery } from "@/components/CurrentUserProvider";
 import { Button, buttonClass } from "@/components/ui/Button";
@@ -22,6 +22,21 @@ export function RequestsView() {
   // "Mine" is decided by the server from the session; nothing is sent.
   const requests = useUserQuery(api.loans.myRequests);
   const today = useToday();
+
+  // Having this tab open is what "seen" means. Whenever there is something
+  // unseen while it is open (on arrival, or because an owner answers while
+  // you are looking at the list), tell the server, which stamps your users
+  // row with its own clock and brings the nav badge back to zero. Nothing is
+  // sent when there is nothing new, so this does not write on every visit.
+  const unseen = useUserQuery(api.loans.navCounts)?.requestUpdates ?? 0;
+  const markSeen = useMutation(api.loans.markRequestsSeen);
+  useEffect(() => {
+    if (unseen > 0) {
+      // If this fails the badge simply stays until the next visit.
+      markSeen().catch(() => {});
+    }
+  }, [unseen, markSeen]);
+
   return (
     <>
       <PageHeading title="My requests">

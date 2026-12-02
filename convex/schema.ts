@@ -44,6 +44,10 @@ export default defineSchema({
     // `role` or `trustedLender` for the caller's own row.
     role: roleValidator,
     trustedLender: v.boolean(),
+    // When this user last opened "My requests" (server clock). The nav badge
+    // counts their requests whose status changed after this moment. Written
+    // only by loans.markRequestsSeen, for the caller's own row.
+    requestsSeenAt: v.optional(v.number()),
   }).index("by_token", ["tokenIdentifier"]),
 
   tools: defineTable({
@@ -72,6 +76,9 @@ export default defineSchema({
     endDate: v.string(),
     // Only ever written by transitionLoan in convex/loanStatus.ts.
     status: loanStatusValidator,
+    // When the status last changed (server clock), set by transitionLoan.
+    // Optional because a loan that is still "requested" has never changed.
+    statusChangedAt: v.optional(v.number()),
   })
     // toolId + status: "the approved loans of this tool" is one index range,
     // which is what the overlap check reads.

@@ -357,3 +357,66 @@ export const listAll = adminQuery({
     }));
   },
 });
+
+// ---------------------------------------------------------------------------
+// Navigation badges
+// ---------------------------------------------------------------------------
+
+/**
+ * The two numbers shown next to the nav items, for the caller only:
+ *
+ *   incomingPending  requests on my tools still waiting for my answer
+ *   requestUpdates   my own requests whose status changed since I last opened
+ *                    "My requests"
+ *
+ * How "seen" is tracked: the caller's users row stores requestsSeenAt, the
+ * time they last had the My requests tab open, and every status change stamps
+ * the loan with statusChangedAt (in transitionLoan). A request counts as an
+ * update when it has left "requested" and changed after requestsSeenAt. Both
+ * timestamps come from the server's clock inside mutations; the client never
+ * supplies a time. Because it lives on the server, the badge is the same on
+ * every device the user signs in from.
+ *
+ * It returns counts, not rows, so the navigation does not pull loan details
+ * into every page.
+ */
+export const navCounts = userQuery({
+  args: {},
+  returns: v.object({
+    incomingPending: v.number(),
+    requestUpdates: v.number(),
+  }),
+  handler: async (ctx) => {
+    const incoming = await ctx.db
+      .query("loans")
+      .withIndex("by_owner", (q) => q.eq("ownerId", ctx.user._id))
+      .collect();
+    const mine = await ctx.db
+      .query("loans")
+      .withIndex("by_borrower", (q) => q.eq("borrowerId", ctx.user._id))
+      .collect();
+    const seenAt = ctx.user.requestsSeenAt ?? 0;
+    return {
+      incomingPending: incoming.filter((loan) => loan.status === "requested")
+        .length,
+      requestUpdates: mine.filter(
+        (loan) =>
+          loan.status !== "requested" &&
+          (loan.statusChangedAt ?? loan._creationTime) > seenAt,
+      ).length,
+    };
+  },
+});
+
+/**
+ * Records that the caller is looking at "My requests" now. No arguments: it
+ * can only ever mark the caller's own row, with the server's own clock.
+ */
+export const markRequestsSeen = userMutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    await ctx.db.patch("users", ctx.user._id, { requestsSeenAt: Date.now() });
+    return null;
+  },
+});

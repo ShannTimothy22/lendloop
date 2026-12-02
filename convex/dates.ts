@@ -63,6 +63,18 @@ export function latestToday(nowMs: number): string {
  * must never disagree, so both call this one function: a loan can be marked
  * returned only once it has started, and an approved loan can be cancelled
  * only until then.
+ *
+ * Accepted trade-off: "anywhere on Earth" means UTC+14, so for most people a
+ * loan counts as started some hours before their own midnight (from 10:00 UTC
+ * the day before; 18:00 in UTC+8). In that stretch a booking can no longer be
+ * cancelled in the app, which errs on the side of the tool already having
+ * changed hands.
+ *
+ * Production note: a real deployment serves one neighborhood, so it would
+ * store a single community time zone and judge "today", "started" and
+ * "overdue" in that zone. earliestToday and latestToday then collapse into
+ * one date and this gap disappears. It is a server setting, never something
+ * the client sends.
  */
 export function dayHasBegun(day: string, nowMs: number): boolean {
   return day <= latestToday(nowMs);

@@ -196,7 +196,8 @@ Use two browsers (or one normal and one private window), signed in as A and B.
 7. **A failure:** `docker compose stop mailpit`, then do something that sends
    an email (as A, mark the overdue loan returned) and look at Admin →
    Automation → "Needs attention". `docker compose start mailpit` within two
-   minutes and the rows move to "History" as "Delivered on retry".
+   minutes and they leave "Needs attention"; in "History" they now read
+   "Delivered on retry".
 
 ### Smoke scripts and other commands
 
@@ -458,18 +459,20 @@ loan.
 
 **Admin → Automation** separates the two questions an admin has. "Needs
 attention" (with a count, or "All clear") is what failed and has not been
-delivered since. "History" is what settled: delivered on a later attempt, or
-not sent for a reason only the user can fix. The Admin page has four tabs
-(Automation, Loans, Listings, People) and opens on Automation; that tab
-carries a red count whenever something needs attention, so it is visible from
-the other three.
+delivered since; it is never filtered or paged. "History" is the log of every
+recent notification, reminder and failed run, newest first, with a filter per
+outcome (Failed, Sent, Delivered on retry, Skipped) and pages. The Admin page
+has four tabs (Automation, Loans, Listings, People) and opens on Automation;
+that tab carries a red count whenever something needs attention, so it is
+visible from the other three. Loans, Listings and People each have a search
+box and pages.
 
 What happens when something is down:
 
 | Situation | Result |
 |---|---|
 | n8n or the tunnel is down, or the tunnel address changed | The loan action succeeds. Delivery is retried for about two and a half minutes, then recorded as failed under "Needs attention". It is not sent later. |
-| The mail server is down | Workflow 1 fails after its own retries and answers `500`; Convex retries; the failed run is reported with its loan. If mail is back within the retry window the email goes out and both rows move to "History" as "Delivered on retry". |
+| The mail server is down | Workflow 1 fails after its own retries and answers `500`; Convex retries; the failed run is reported with its loan. If mail is back within the retry window the email goes out, both rows leave "Needs attention", and "History" shows them as "Delivered on retry". |
 | One borrower's reminder cannot be sent | Reported as `failed` for that loan; the others are still sent. The loan is listed again on the next run. |
 | Convex is unreachable from n8n | The run fails after retries. The error report also goes to Convex, so if it is still unreachable the failure is visible only in n8n's execution list. |
 | Notifications are not configured | Each one is recorded as skipped (`NOT_CONFIGURED`) and shown to admins; the app works. |
@@ -478,7 +481,7 @@ What happens when something is down:
 ## 8. Testing
 
 ```bash
-npm test                         # all suites (630 tests in 29 files at the time of writing)
+npm test                         # all suites (647 tests in 29 files at the time of writing)
 npm test -- convex/hmac.test.ts  # one file
 npm run lint                     # includes the import rule from section 5
 npx next typegen                 # once on a fresh clone: generates Next's route types
@@ -519,9 +522,11 @@ were checked by hand), and the Clerk and Convex dashboards.
   once its last day is over everywhere.
 
 **Scale and abuse**
-- Lists are capped (200 tools, loans or users; 100 on the public page) with
-  no pagination or search. The Admin page says when a list has reached the
-  cap, but an admin cannot reach rows older than the newest 200 from it.
+- Lists are capped at the newest 200 rows (tools, loans, users, automation
+  events; 100 tools on the public page). The search boxes, filters and pages
+  on the Admin page work in the browser over those rows, not on the server.
+  The page says when a list has reached the cap, but an admin cannot find or
+  reach anything older from it.
 - There is no rate limiting on any function.
 - Length limits count UTF-16 units, and the "name must contain something
   visible" check does not catch every blank-looking character. An admin
@@ -582,8 +587,10 @@ were checked by hand), and the Clerk and Convex dashboards.
    person's open requests and bookings through `transitionLoan`, remove
    listings with no loan out, and anonymise the row. Add an audited admin
    action to close a stuck loan, and a periodic reconciliation with Clerk.
-3. **Rate limiting and pagination.** Per-user limits on requests and
-   listings, and cursor pagination in place of the fixed caps.
+3. **Rate limiting, and paging and search on the server.** Per-user limits
+   on requests and listings. Cursor pagination in place of the fixed caps,
+   with search indexes on tool and user names, so the Admin page's search
+   and pages reach every row and not only the newest 200.
 4. **Resend and "mark as handled".** An admin action to resend a failed
    notification (same event id, so still at most one email) and one to
    acknowledge an item, both recorded with who did it.

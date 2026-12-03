@@ -121,16 +121,16 @@ export function describeAll(
 }
 
 // ---------------------------------------------------------------------------
-// The admin's problem list
+// The admin's automation list
 // ---------------------------------------------------------------------------
 
 /**
- * One row of the admin's list, as automationEvents.recentProblems returns
- * it. `state` is decided on the server (see there for what each means);
- * nothing here re-derives it.
+ * One row of the admin's list, as automationEvents.recentEvents returns it.
+ * `state` is decided on the server (see there for what each means); nothing
+ * here re-derives it.
  */
-export type ProblemItem = ActivityItem & {
-  state: "needs_attention" | "delivered_on_retry" | "nothing_to_do";
+export type AutomationRow = ActivityItem & {
+  state: "sent" | "needs_attention" | "delivered_on_retry" | "nothing_to_do";
   /** Only on a failed n8n run: workflow, node and execution id. */
   detail?: string;
   /** Both null when the event is about no loan. */
@@ -139,59 +139,104 @@ export type ProblemItem = ActivityItem & {
 };
 
 /** "Drill, Jun 16 – Jun 17": which loan a row is about, or null for none. */
-function loanLabel(problem: ProblemItem): string | null {
-  if (problem.dates === null) {
-    return problem.toolName;
+function loanLabel(row: AutomationRow): string | null {
+  if (row.dates === null) {
+    return row.toolName;
   }
-  const { startDate, endDate } = problem.dates;
-  return `${problem.toolName ?? "a removed listing"}, ${formatRange(startDate, endDate)}`;
+  const { startDate, endDate } = row.dates;
+  return `${row.toolName ?? "a removed listing"}, ${formatRange(startDate, endDate)}`;
 }
 
 /**
  * One row as a sentence. A failed n8n run carries a `detail` (where to look
  * in n8n); every row that belongs to a loan ends with which one.
  */
-export function describeProblem(problem: ProblemItem, today: string): string {
-  const delivered = problem.state === "delivered_on_retry";
+export function describeRow(row: AutomationRow, today: string): string {
+  const delivered = row.state === "delivered_on_retry";
   const line =
-    problem.type === "workflow_error"
-      ? `n8n run failed ${whenLabel(problem.at, today)}${
+    row.type === "workflow_error"
+      ? `n8n run failed ${whenLabel(row.at, today)}${
           delivered ? ", the email was delivered on a retry" : ""
-        }: ${problem.detail ?? "no details"}`
+        }: ${row.detail ?? "no details"}`
       : describeActivity(
-          { ...problem, deliveredOnRetry: delivered },
+          { ...row, deliveredOnRetry: delivered },
           { viewer: "admin", today },
         ).text;
-  const loan = loanLabel(problem);
+  const loan = loanLabel(row);
   return loan === null ? line : `${line} · ${loan}`;
 }
 
+/**
+ * Which filter a row falls under. The four kinds are the four badges:
+ * a failed run whose email got through later is "delivered on retry", not
+ * "failed", exactly as its badge says.
+ */
+export type RowCategory = "failed" | "sent" | "retried" | "skipped";
+
+export function rowCategory(row: Pick<AutomationRow, "state" | "status">): RowCategory {
+  if (row.state === "delivered_on_retry") return "retried";
+  if (row.state === "sent") return "sent";
+  return row.status === "skipped" ? "skipped" : "failed";
+}
+
 /** The badge beside a row: its outcome in a word or two. */
-export function problemBadge(problem: ProblemItem): {
+export function rowBadge(row: Pick<AutomationRow, "state" | "status">): {
   label: string;
   tone: "red" | "amber" | "green" | "gray";
 } {
-  if (problem.state === "delivered_on_retry") {
-    return { label: "Delivered on retry", tone: "green" };
+  switch (rowCategory(row)) {
+    case "retried":
+      return { label: "Delivered on retry", tone: "green" };
+    case "sent":
+      return { label: "Sent", tone: "green" };
+    case "skipped":
+      // Amber when it is the operator's to fix (notifications not set up).
+      return {
+        label: "Skipped",
+        tone: row.state === "needs_attention" ? "amber" : "gray",
+      };
+    case "failed":
+      return { label: "Failed", tone: "red" };
   }
-  if (problem.status === "skipped") {
-    return {
-      label: "Skipped",
-      tone: problem.state === "needs_attention" ? "amber" : "gray",
-    };
-  }
-  return { label: "Failed", tone: "red" };
 }
 
-/**
- * The two halves of the list: what is still wrong, and what is only kept as
- * a record. The server already sends them in this order.
- */
-export function splitProblems<Problem extends Pick<ProblemItem, "state">>(
-  problems: Problem[],
-): { attention: Problem[]; history: Problem[] } {
-  return {
-    attention: problems.filter((problem) => problem.state === "needs_attention"),
-    history: problems.filter((problem) => problem.state !== "needs_attention"),
-  };
+/** What is still wrong: the rows of the "Needs attention" list, order kept. */
+export function needsAttention<Row extends Pick<AutomationRow, "state">>(
+  rows: Row[],
+): Row[] {
+  return rows.filter((row) => row.state === "needs_attention");
+}
+
+export type AutomationFilter = "all" | RowCategory;
+
+/** The filter buttons above the log. Each label is the badge of its rows. */
+export const AUTOMATION_FILTERS: readonly { id: AutomationFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "failed", label: "Failed" },
+  { id: "sent", label: "Sent" },
+  { id: "retried", label: "Delivered on retry" },
+  { id: "skipped", label: "Skipped" },
+];
+
+export function filterRows<Row extends Pick<AutomationRow, "state" | "status">>(
+  rows: Row[],
+  filter: AutomationFilter,
+): Row[] {
+  return filter === "all" ? rows : rows.filter((row) => rowCategory(row) === filter);
+}
+
+/** How many rows each filter would show, for the numbers on the buttons. */
+export function countByFilter(
+  rows: Pick<AutomationRow, "state" | "status">[],
+): Record<AutomationFilter, number> {
+  const counts = { all: rows.length, failed: 0, sent: 0, retried: 0, skipped: 0 };
+  for (const row of rows) {
+    counts[rowCategory(row)] += 1;
+  }
+  return counts;
+}
+
+/** The log in time order, newest first. Returns a new list. */
+export function newestFirst<Row extends Pick<AutomationRow, "at">>(rows: Row[]): Row[] {
+  return [...rows].sort((a, b) => b.at - a.at);
 }

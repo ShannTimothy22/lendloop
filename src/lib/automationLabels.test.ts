@@ -1,13 +1,18 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
+  AUTOMATION_FILTERS,
+  countByFilter,
   describeActivity,
-  describeProblem,
-  problemBadge,
+  describeRow,
+  filterRows,
+  needsAttention,
+  newestFirst,
   reasonLabel,
-  splitProblems,
+  rowBadge,
+  rowCategory,
   whenLabel,
   type ActivityItem,
-  type ProblemItem,
+  type AutomationRow,
 } from "./automationLabels";
 
 const TODAY = "2026-06-22";
@@ -134,7 +139,7 @@ describe("reasonLabel", () => {
   });
 });
 
-describe("the admin's problem list", () => {
+describe("the admin's automation list", () => {
   // Dates are printed without the year when it is the current one.
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -154,19 +159,19 @@ describe("the admin's problem list", () => {
   const problem = (
     type: ActivityItem["type"],
     status: ActivityItem["status"],
-    state: ProblemItem["state"],
-    extra: Partial<ProblemItem> = {},
-  ): ProblemItem => ({
+    state: AutomationRow["state"],
+    extra: Partial<AutomationRow> = {},
+  ): AutomationRow => ({
     ...item(type, status, 0, extra.reason),
     ...NO_LOAN,
     state,
     ...extra,
   });
 
-  describe("describeProblem", () => {
+  describe("describeRow", () => {
     test("a failed n8n run says where to look", () => {
       expect(
-        describeProblem(
+        describeRow(
           {
             ...problem("workflow_error", "failed", "needs_attention", {
               reason: "WORKFLOW_ERROR",
@@ -183,7 +188,7 @@ describe("the admin's problem list", () => {
 
     test("a failed run that belongs to a loan names it: the tool and the dates", () => {
       expect(
-        describeProblem(
+        describeRow(
           problem("workflow_error", "failed", "needs_attention", { detail: RUN, ...DRILL }),
           TODAY,
         ),
@@ -192,7 +197,7 @@ describe("the admin's problem list", () => {
 
     test("a loan event names its loan the same way", () => {
       expect(
-        describeProblem(
+        describeRow(
           problem("overdue_reminder", "failed", "needs_attention", {
             reason: "EMAIL_SEND_FAILED",
             ...DRILL,
@@ -203,7 +208,7 @@ describe("the admin's problem list", () => {
         "Overdue reminder could not be sent today: the email could not be sent · Drill, Jun 16 – Jun 17",
       );
       expect(
-        describeProblem(
+        describeRow(
           problem("request_created", "skipped", "needs_attention", { reason: "NOT_CONFIGURED" }),
           TODAY,
         ),
@@ -212,7 +217,7 @@ describe("the admin's problem list", () => {
 
     test("a loan whose listing was removed is still identified by its dates", () => {
       expect(
-        describeProblem(
+        describeRow(
           problem("request_cancelled", "failed", "needs_attention", {
             reason: "HTTP_500",
             toolName: null,
@@ -227,16 +232,22 @@ describe("the admin's problem list", () => {
 
     test("a message delivered on a retry reads as delivered, not as sent or failed", () => {
       expect(
-        describeProblem(
+        describeRow(
           problem("request_approved", "sent", "delivered_on_retry", DRILL),
           TODAY,
         ),
       ).toBe("Approval email delivered on retry today · Drill, Jun 16 – Jun 17");
     });
 
+    test("an email that simply worked reads as sent", () => {
+      expect(
+        describeRow(problem("request_approved", "sent", "sent", DRILL), TODAY),
+      ).toBe("Approval email sent today · Drill, Jun 16 – Jun 17");
+    });
+
     test("a failed run whose email got through afterwards says both", () => {
       expect(
-        describeProblem(
+        describeRow(
           problem("workflow_error", "failed", "delivered_on_retry", { detail: RUN, ...DRILL }),
           TODAY,
         ),
@@ -246,58 +257,118 @@ describe("the admin's problem list", () => {
     });
   });
 
-  describe("problemBadge", () => {
+  describe("rowBadge", () => {
     test("one badge per state", () => {
-      expect(problemBadge(problem("request_approved", "failed", "needs_attention"))).toEqual({
+      expect(rowBadge(problem("request_approved", "failed", "needs_attention"))).toEqual({
         label: "Failed",
         tone: "red",
       });
-      expect(problemBadge(problem("workflow_error", "failed", "needs_attention"))).toEqual({
+      expect(rowBadge(problem("workflow_error", "failed", "needs_attention"))).toEqual({
         label: "Failed",
         tone: "red",
       });
-      expect(problemBadge(problem("loan_returned", "skipped", "needs_attention"))).toEqual({
+      expect(rowBadge(problem("loan_returned", "skipped", "needs_attention"))).toEqual({
         label: "Skipped",
         tone: "amber",
       });
-      expect(problemBadge(problem("request_declined", "skipped", "nothing_to_do"))).toEqual({
+      expect(rowBadge(problem("request_declined", "skipped", "nothing_to_do"))).toEqual({
         label: "Skipped",
         tone: "gray",
+      });
+    });
+
+    test("an email that simply worked is 'Sent'", () => {
+      expect(rowBadge(problem("loan_returned", "sent", "sent"))).toEqual({
+        label: "Sent",
+        tone: "green",
       });
     });
 
     test("anything delivered on a retry says so, including the failed run behind it", () => {
       const delivered = { label: "Delivered on retry", tone: "green" };
 
-      expect(problemBadge(problem("request_approved", "sent", "delivered_on_retry"))).toEqual(
+      expect(rowBadge(problem("request_approved", "sent", "delivered_on_retry"))).toEqual(
         delivered,
       );
-      expect(problemBadge(problem("workflow_error", "failed", "delivered_on_retry"))).toEqual(
+      expect(rowBadge(problem("workflow_error", "failed", "delivered_on_retry"))).toEqual(
         delivered,
       );
     });
   });
 
-  describe("splitProblems", () => {
-    test("needs attention on one side, everything else is history, order kept", () => {
-      const rows = [
-        problem("workflow_error", "failed", "needs_attention", { detail: "a" }),
-        problem("loan_returned", "skipped", "needs_attention"),
-        problem("request_declined", "skipped", "nothing_to_do"),
-        problem("request_approved", "sent", "delivered_on_retry"),
-      ];
+  // One of each kind of row, in the order the server sends them.
+  const ROWS = [
+    { ...problem("workflow_error", "failed", "needs_attention", { detail: "a" }), at: at(1) },
+    { ...problem("loan_returned", "skipped", "needs_attention", { reason: "NOT_CONFIGURED" }), at: at(3) },
+    { ...problem("request_cancelled", "failed", "needs_attention"), at: at(0) },
+    { ...problem("request_declined", "skipped", "nothing_to_do"), at: at(2) },
+    { ...problem("workflow_error", "failed", "delivered_on_retry", { detail: "b" }), at: at(5) },
+    { ...problem("request_approved", "sent", "delivered_on_retry"), at: at(4) },
+    { ...problem("request_created", "sent", "sent"), at: at(6) },
+  ];
 
-      const { attention, history } = splitProblems(rows);
-
-      expect(attention).toEqual([rows[0], rows[1]]);
-      expect(history).toEqual([rows[2], rows[3]]);
+  describe("needsAttention", () => {
+    test("picks the rows that are still wrong, order kept", () => {
+      expect(needsAttention(ROWS)).toEqual([ROWS[0], ROWS[1], ROWS[2]]);
     });
 
-    test("nothing open: the attention side is empty, which is the 'all clear'", () => {
-      const rows = [problem("request_approved", "sent", "delivered_on_retry")];
+    test("nothing open is an empty list, which is the 'all clear'", () => {
+      expect(needsAttention([ROWS[3], ROWS[5], ROWS[6]])).toEqual([]);
+      expect(needsAttention([])).toEqual([]);
+    });
+  });
 
-      expect(splitProblems(rows).attention).toEqual([]);
-      expect(splitProblems([])).toEqual({ attention: [], history: [] });
+  describe("the filters", () => {
+    test("All, then one per badge", () => {
+      expect(AUTOMATION_FILTERS).toEqual([
+        { id: "all", label: "All" },
+        { id: "failed", label: "Failed" },
+        { id: "sent", label: "Sent" },
+        { id: "retried", label: "Delivered on retry" },
+        { id: "skipped", label: "Skipped" },
+      ]);
+    });
+
+    test("a row's filter is the one named like its badge", () => {
+      for (const row of ROWS) {
+        const filter = AUTOMATION_FILTERS.find((f) => f.id === rowCategory(row));
+        expect(filter?.label).toBe(rowBadge(row).label);
+      }
+    });
+
+    test("a failed run whose email got through later counts as delivered on retry, not as failed", () => {
+      expect(rowCategory(ROWS[4])).toBe("retried");
+      expect(rowCategory(ROWS[0])).toBe("failed");
+    });
+
+    test("each filter keeps its own rows, in order; All keeps every row", () => {
+      expect(filterRows(ROWS, "all")).toEqual(ROWS);
+      expect(filterRows(ROWS, "failed")).toEqual([ROWS[0], ROWS[2]]);
+      expect(filterRows(ROWS, "sent")).toEqual([ROWS[6]]);
+      expect(filterRows(ROWS, "retried")).toEqual([ROWS[4], ROWS[5]]);
+      expect(filterRows(ROWS, "skipped")).toEqual([ROWS[1], ROWS[3]]);
+    });
+
+    test("the counts on the filters add up to All", () => {
+      const counts = countByFilter(ROWS);
+
+      expect(counts).toEqual({ all: 7, failed: 2, sent: 1, retried: 2, skipped: 2 });
+      expect(counts.failed + counts.sent + counts.retried + counts.skipped).toBe(counts.all);
+      expect(countByFilter([])).toEqual({ all: 0, failed: 0, sent: 0, retried: 0, skipped: 0 });
+    });
+  });
+
+  describe("newestFirst", () => {
+    test("orders the log by time, newest first, without changing the list it was given", () => {
+      const before = [...ROWS];
+
+      const sorted = newestFirst(ROWS);
+
+      expect(sorted.map((row) => row.at)).toEqual(
+        [...ROWS.map((row) => row.at)].sort((a, b) => b - a),
+      );
+      expect(sorted[0]).toBe(ROWS[2]);
+      expect(ROWS).toEqual(before);
     });
   });
 });

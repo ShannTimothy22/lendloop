@@ -99,18 +99,19 @@ http.route({
 
 /**
  * A run of an n8n workflow failed: { workflowId, workflowName, executionId,
- * node }. Sent by the error workflow. Idempotent on workflowId + executionId.
+ * node, eventId? }. Sent by the error workflow. Idempotent on workflowId +
+ * executionId. eventId names the notification the run was handling, when the
+ * run knew; see recordWorkflowError for how far it is trusted.
  */
 http.route({
   path: "/automation/workflow-error",
   method: "POST",
   handler: signedHttpAction(async (ctx, { rawBody }) => {
-    const body = strictStringObject(rawBody, [
-      "workflowId",
-      "workflowName",
-      "executionId",
-      "node",
-    ]);
+    const body = strictStringObject(
+      rawBody,
+      ["workflowId", "workflowName", "executionId", "node"],
+      ["eventId"],
+    );
     if (body === null) {
       return jsonResponse(400, { error: "invalid request" });
     }
@@ -120,6 +121,7 @@ http.route({
         workflowName: body.workflowName!,
         executionId: body.executionId!,
         node: body.node!,
+        eventId: body.eventId,
       });
     } catch (error) {
       return errorResponse(error);

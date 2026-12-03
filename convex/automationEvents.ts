@@ -4,15 +4,18 @@ import type { Doc, Id } from "./_generated/dataModel";
 // restricted builders (see convex/functions.ts).
 import { internalMutation, type MutationCtx } from "./_generated/server";
 import { adminQuery, fail } from "./functions";
+import { notificationKey, type NotificationType } from "./notifications";
 import {
   automationEventTypeValidator,
   automationStatusValidator,
+  notificationTypeValidator,
 } from "./schema";
 
 export type AutomationEventInput = {
   loanId?: Id<"loans">;
   recipient?: "owner" | "borrower";
   detail?: string;
+  relatedKey?: string;
   type: Doc<"automationEvents">["type"];
   idempotencyKey: string;
   status: Doc<"automationEvents">["status"];
@@ -30,9 +33,14 @@ export type AutomationEventInput = {
  * serializable transaction, so two concurrent calls for a new key cannot both
  * insert.
  *
- * One rule on updates: a row that says "sent" stays "sent". The message went
- * out; a stray late report of an earlier failed attempt must not make the
- * log claim otherwise.
+ * Two rules on updates:
+ *   - a row that says "sent" stays "sent". The message went out; a stray late
+ *     report of an earlier failed attempt must not make the log claim
+ *     otherwise;
+ *   - a row that said "failed" and becomes "sent" is marked deliveredOnRetry.
+ *     Without the mark it would look like a clean first-time send, and the
+ *     fact that something had gone wrong would vanish from the log. The mark
+ *     is decided here from the row's own history; no caller can pass it.
  */
 export async function recordAutomationEvent(
   ctx: MutationCtx,
@@ -53,6 +61,7 @@ export async function recordAutomationEvent(
       recipient: event.recipient,
       reason: event.reason,
       detail: event.detail,
+      relatedKey: event.relatedKey,
       attempts: event.attempt,
       createdAt: now,
       updatedAt: now,
@@ -69,6 +78,9 @@ export async function recordAutomationEvent(
     reason: event.reason,
     attempts: Math.max(existing.attempts, event.attempt),
     updatedAt: now,
+    ...(existing.status === "failed" && event.status === "sent"
+      ? { deliveredOnRetry: true }
+      : {}),
   });
 }
 
@@ -96,17 +108,45 @@ export const record = internalMutation({
 
 /** How many events the admin list looks back over, and how many it shows. */
 const PROBLEM_SCAN_LIMIT = 300;
-const PROBLEM_LIST_LIMIT = 20;
+const OPEN_LIST_LIMIT = 20;
+const HISTORY_LIST_LIMIT = 10;
 
 /**
- * The most recent things that did not work: failed and skipped events,
- * including failed n8n runs, which belong to no loan and would otherwise be
- * visible nowhere in the app. Admin only (adminQuery checks the caller's role
- * in the database before this runs).
+ * Where a listed event stands:
  *
- * It shows what happened and to which tool, not to whom: no names, no
- * emails, no ids of people. An admin who needs the people can find the loan
- * in the loans list.
+ *   needs_attention     it did not go out and still has not: a failure that
+ *                       was never followed by a delivery, or a message
+ *                       skipped because notifications are not set up (only
+ *                       whoever runs the deployment can fix that).
+ *   delivered_on_retry  it failed, and the message went out afterwards.
+ *   nothing_to_do       it was deliberately not sent for a reason that is
+ *                       about a user's own account (no verified email). The
+ *                       user is told on their loan; there is nothing here for
+ *                       an admin to repair.
+ */
+const problemStateValidator = v.union(
+  v.literal("needs_attention"),
+  v.literal("delivered_on_retry"),
+  v.literal("nothing_to_do"),
+);
+type ProblemState = "needs_attention" | "delivered_on_retry" | "nothing_to_do";
+
+/**
+ * What did not work, for admins: failed and skipped events, failed n8n runs,
+ * and messages that only went out on a retry. Admin only (adminQuery checks
+ * the caller's role in the database before this runs).
+ *
+ * Open problems come first and have their own allowance, so history can never
+ * push one off the list; then the settled ones. Each group is newest first.
+ *
+ * Whether a failed n8n run is settled is not stored on its row. It is worked
+ * out here, every time, from the notification the run was handling: if that
+ * row now says "sent", the message got through. That cannot go stale, and it
+ * gives the same answer whichever of the two was recorded first.
+ *
+ * It shows what happened and to which loan (the tool and its dates), not to
+ * whom: no names, no emails, no ids of people or loans, no keys. An admin who
+ * needs the people can find the loan in the loans list.
  */
 export const recentProblems = adminQuery({
   args: {},
@@ -115,11 +155,17 @@ export const recentProblems = adminQuery({
       _id: v.id("automationEvents"),
       type: automationEventTypeValidator,
       status: automationStatusValidator,
+      state: problemStateValidator,
       reason: v.optional(v.string()),
       detail: v.optional(v.string()),
       at: v.number(),
-      // null for a failed run, or when the listing has been removed.
+      // Both null when the event is about no loan. toolName is also null
+      // when the listing has since been removed.
       toolName: v.union(v.string(), v.null()),
+      dates: v.union(
+        v.object({ startDate: v.string(), endDate: v.string() }),
+        v.null(),
+      ),
     }),
   ),
   handler: async (ctx) => {
@@ -128,13 +174,64 @@ export const recentProblems = adminQuery({
       .query("automationEvents")
       .order("desc")
       .take(PROBLEM_SCAN_LIMIT);
-    const problems = recent
-      .filter((event) => event.status !== "sent")
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .slice(0, PROBLEM_LIST_LIMIT);
+
+    /** Was the notification under this key delivered? Each key is read once. */
+    const deliveredByKey = new Map<string, Promise<boolean>>();
+    const wasDelivered = (key: string): Promise<boolean> => {
+      let answer = deliveredByKey.get(key);
+      if (answer === undefined) {
+        answer = ctx.db
+          .query("automationEvents")
+          .withIndex("by_key", (q) => q.eq("idempotencyKey", key))
+          .unique()
+          .then((row) => row?.status === "sent");
+        deliveredByKey.set(key, answer);
+      }
+      return answer;
+    };
+
+    const stateOf = async (
+      event: Doc<"automationEvents">,
+    ): Promise<ProblemState | null> => {
+      if (event.status === "sent") {
+        // A clean first-time send is not listed at all.
+        return event.deliveredOnRetry === true ? "delivered_on_retry" : null;
+      }
+      if (event.status === "skipped") {
+        return event.reason === "NOT_CONFIGURED"
+          ? "needs_attention"
+          : "nothing_to_do";
+      }
+      if (
+        event.type === "workflow_error" &&
+        event.relatedKey !== undefined &&
+        (await wasDelivered(event.relatedKey))
+      ) {
+        return "delivered_on_retry";
+      }
+      return "needs_attention";
+    };
+
+    const listed = (
+      await Promise.all(
+        recent.map(async (event) => ({ event, state: await stateOf(event) })),
+      )
+    )
+      .filter(
+        (entry): entry is { event: Doc<"automationEvents">; state: ProblemState } =>
+          entry.state !== null,
+      )
+      .sort((a, b) => b.event.updatedAt - a.event.updatedAt);
+
+    const open = listed
+      .filter((entry) => entry.state === "needs_attention")
+      .slice(0, OPEN_LIST_LIMIT);
+    const history = listed
+      .filter((entry) => entry.state !== "needs_attention")
+      .slice(0, HISTORY_LIST_LIMIT);
 
     return await Promise.all(
-      problems.map(async (event) => {
+      [...open, ...history].map(async ({ event, state }) => {
         const loan =
           event.loanId === undefined
             ? null
@@ -144,10 +241,15 @@ export const recentProblems = adminQuery({
           _id: event._id,
           type: event.type,
           status: event.status,
+          state,
           reason: event.reason,
           detail: event.detail,
           at: event.updatedAt,
           toolName: tool?.name ?? null,
+          dates:
+            loan === null
+              ? null
+              : { startDate: loan.startDate, endDate: loan.endDate },
         };
       }),
     );
@@ -158,6 +260,16 @@ export const recentProblems = adminQuery({
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 /** A workflow or node name: letters, digits and a little punctuation. */
 const LABEL_PATTERN = /^[\p{L}\p{N} .:()_-]{1,100}$/u;
+
+const NOTIFICATION_TYPES: readonly string[] = notificationTypeValidator.members.map(
+  (member) => member.value,
+);
+/**
+ * A notification's event id, exactly as notificationKey builds it:
+ * "loan:<id>:<event>". The id part may not contain a separator or white
+ * space; whether it IS a loan id is for the database to say, below.
+ */
+const EVENT_ID_PATTERN = /^loan:([^:\s]{1,64}):([a-z_]{1,40})$/;
 
 /**
  * Records that a run of an n8n workflow failed, as reported by the error
@@ -175,6 +287,21 @@ const LABEL_PATTERN = /^[\p{L}\p{N} .:()_-]{1,100}$/u;
  *
  * The type, the status and the "error:" key prefix are fixed here, so this
  * can only ever create workflow-error records.
+ *
+ * eventId (optional) is the id of the notification the run was handling, if
+ * the run knew: it is what lets the app say which loan a failure belongs to
+ * and notice when that notification is delivered after all. It is a claim by
+ * the sender and is treated as one:
+ *   - it must have the exact shape of a notification's id, with a known
+ *     event. Anything else, including a reminder's or another run's key, is
+ *     refused outright;
+ *   - the id inside it is resolved with normalizeId and the loan must exist.
+ *     If not, the failure is still recorded (it happened), just without a
+ *     link;
+ *   - what is stored is the loan's own id and a key rebuilt here from it,
+ *     not the string that arrived.
+ * The link is read-only in effect: it decides what the admin's list shows
+ * for THIS row. It gives no way to write to the notification's record.
  */
 export const recordWorkflowError = internalMutation({
   args: {
@@ -182,6 +309,7 @@ export const recordWorkflowError = internalMutation({
     workflowName: v.string(),
     executionId: v.string(),
     node: v.string(),
+    eventId: v.optional(v.string()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -193,7 +321,25 @@ export const recordWorkflowError = internalMutation({
     ) {
       fail("INVALID_INPUT", "Malformed workflow error report.");
     }
+
+    let link: { loanId: Id<"loans">; relatedKey: string } | undefined;
+    if (args.eventId !== undefined) {
+      const parts = EVENT_ID_PATTERN.exec(args.eventId);
+      if (parts === null || !NOTIFICATION_TYPES.includes(parts[2])) {
+        fail("INVALID_INPUT", "Malformed workflow error report.");
+      }
+      const loanId = ctx.db.normalizeId("loans", parts[1]);
+      const loan = loanId === null ? null : await ctx.db.get("loans", loanId);
+      if (loan !== null) {
+        link = {
+          loanId: loan._id,
+          relatedKey: notificationKey(loan._id, parts[2] as NotificationType),
+        };
+      }
+    }
+
     await recordAutomationEvent(ctx, {
+      ...link,
       type: "workflow_error",
       idempotencyKey: `error:${args.workflowId}:${args.executionId}`,
       status: "failed",

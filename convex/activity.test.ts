@@ -316,10 +316,14 @@ describe("automationEvents.recentProblems: what went wrong, for admins", () => {
     expect(run.toolName).toBeNull();
     expect(reminder.toolName).toBe("Drill");
     expect(reminder).not.toHaveProperty("detail");
+    // `dates` and `state` were added with the needs-attention / history
+    // split (see recovery.test.ts); the list is still exact.
     expect(Object.keys(reminder).sort()).toEqual([
       "_id",
       "at",
+      "dates",
       "reason",
+      "state",
       "status",
       "toolName",
       "type",

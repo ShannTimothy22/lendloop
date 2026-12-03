@@ -135,7 +135,8 @@ export default defineSchema({
   // It is a log about delivery, not a copy of the message: no names, no
   // emails and no payload are stored here.
   automationEvents: defineTable({
-    // Absent on a workflow_error: a failed run is not about one loan.
+    // Absent on a workflow_error unless the failed run named the notification
+    // it was handling (see relatedKey): most failed runs are about no loan.
     loanId: v.optional(v.id("loans")),
     type: automationEventTypeValidator,
     status: automationStatusValidator,
@@ -152,6 +153,14 @@ export default defineSchema({
     // admin can find the run in n8n. Built by the server from validated
     // labels; never an error message, which could quote personal data.
     detail: v.optional(v.string()),
+    // Only on a workflow_error whose run was handling one notification: that
+    // notification's idempotencyKey. It answers "did this get delivered after
+    // all?" by looking that row up. Built by the server from a loan id the
+    // database recognised; never a string stored as received.
+    relatedKey: v.optional(v.string()),
+    // True once a row that said "failed" became "sent": the message went out,
+    // but not at the first attempt. Set by the writer, never by a caller.
+    deliveredOnRetry: v.optional(v.boolean()),
     // One row per key. Convex has no unique constraint, so uniqueness is
     // enforced by automationEvents.record, the only writer, which looks the
     // key up through the index and updates the row if it exists. Inside a

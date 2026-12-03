@@ -614,6 +614,43 @@ describe("POST /automation/workflow-error", () => {
     expect(await errorEvents(t)).toEqual([]);
   });
 
+  test("a report may name the notification the run was handling; it is then linked to that loan", async () => {
+    const { t, loanId } = await drillOverdue();
+    await t.finishAllScheduledFunctions(() => {});
+
+    const response = await postError(t, {
+      ...report,
+      eventId: `loan:${loanId}:request_approved`,
+    });
+
+    expect(response.status).toBe(200);
+    expect(await errorEvents(t)).toMatchObject([
+      { loanId, relatedKey: `loan:${loanId}:request_approved` },
+    ]);
+  });
+
+  test("an event id that is not exactly a notification's id is refused with 400", async () => {
+    const { t, loanId } = await drillOverdue();
+    await t.finishAllScheduledFunctions(() => {});
+
+    const cases: [string, unknown][] = [
+      ["a reminder's key", `reminder:${loanId}:2026-06-20`],
+      ["another run's key", "error:lendloopRequestNotif1:41"],
+      ["an event that is not a notification", `loan:${loanId}:workflow_error`],
+      ["an error message", "550 mailbox <bob@example.com> unavailable"],
+      ["an empty string", ""],
+      ["a wrong type", 41],
+      ["an object", { loanId }],
+    ];
+    for (const [label, eventId] of cases) {
+      const response = await postError(t, { ...report, eventId });
+      expect(response.status, label).toBe(400);
+      expect(await response.text(), label).toBe('{"error":"invalid request"}');
+    }
+
+    expect(await errorEvents(t)).toEqual([]);
+  });
+
   test("it can only write workflow-error records: it cannot touch a loan's notification or reminder records", async () => {
     const { t, loanId } = await drillOverdue();
     await t.finishAllScheduledFunctions(() => {});

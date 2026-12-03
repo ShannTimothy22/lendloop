@@ -141,6 +141,9 @@ export const activityValidator = v.object({
   type: automationEventTypeValidator,
   status: automationStatusValidator,
   reason: v.optional(v.string()),
+  // Present (and true) only on a message that failed first and went out on
+  // a later attempt.
+  deliveredOnRetry: v.optional(v.boolean()),
   // When it last changed (server clock).
   at: v.number(),
 });
@@ -149,6 +152,7 @@ type Activity = {
   type: Doc<"automationEvents">["type"];
   status: Doc<"automationEvents">["status"];
   reason?: string;
+  deliveredOnRetry?: boolean;
   at: number;
 };
 
@@ -176,12 +180,29 @@ const ACTIVITY_PER_LOAN = 3;
  * only reason passed on is NO_VERIFIED_EMAIL on the viewer's own events,
  * because that is the one they can do something about. Technical codes
  * (HTTP_503 and the like) go to admins only.
+ *
+ * "Delivered on retry" follows the event: whoever may see the event sees
+ * that it took a second attempt. It says nothing about why the first failed.
+ *
+ * A failed n8n run (workflow_error) is never loan activity, for anyone, even
+ * when it is linked to the loan: it is about the machinery, not about a
+ * message to a person. It has its own place in the admin's problem list.
  */
 function activityFor(
   event: Doc<"automationEvents">,
   viewer: LoanViewer,
 ): Activity | null {
-  const base = { type: event.type, status: event.status, at: event.updatedAt };
+  if (event.type === "workflow_error") {
+    return null;
+  }
+  const base = {
+    type: event.type,
+    status: event.status,
+    at: event.updatedAt,
+    ...(event.status === "sent" && event.deliveredOnRetry === true
+      ? { deliveredOnRetry: true }
+      : {}),
+  };
   if (viewer === "admin") {
     return event.reason === undefined ? base : { ...base, reason: event.reason };
   }

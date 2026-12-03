@@ -86,9 +86,9 @@ At this point, with no accounts and no configuration, `npm test` and
    These are the only source of a user's name and email. The app never
    accepts either as input. Without `email_verified: true` no email is stored
    and that user gets no notifications (the header says so).
-5. In the user profile settings, enable first and last name and switch on
-   **Require first and last name**. Without a name, `full_name` is empty and
-   the person appears as "Neighbor".
+5. **Configure → User & authentication → "User model" tab**: turn on **First
+   and last name** and tick **Require first and last name**. Without a name,
+   `full_name` is empty and the person appears as "Neighbor".
 
 ### Convex
 

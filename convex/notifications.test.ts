@@ -81,6 +81,7 @@ describe("what is sent", () => {
     expect(sent[0].init.method).toBe("POST");
     // toEqual is exact: one more field anywhere in here fails the test.
     expect(bodyOf(sent[0])).toEqual({
+      eventId: `loan:${loanId}:request_created`,
       event: "request_created",
       loanId,
       toolName: "Drill",
@@ -228,6 +229,7 @@ describe("who is told: always the party who did not act", () => {
     // The listing is gone by the time this is sent; its name was captured
     // when the event happened.
     expect(bodyFor("request_cancelled")).toEqual({
+      eventId: `loan:${world.loanId}:request_cancelled`,
       event: "request_cancelled",
       loanId: world.loanId,
       toolName: "Drill",
@@ -458,6 +460,61 @@ describe("a failed notification never undoes the loan action", () => {
   });
 });
 
+describe("each event has an id the receiver can use to drop duplicates", () => {
+  test("it is the same key the event is recorded under", async () => {
+    const { t, loanId } = await requested();
+
+    const [event] = await events(t);
+    expect(bodyOf(sent[0]).eventId).toBe(event.idempotencyKey);
+    expect(event.idempotencyKey).toBe(`loan:${loanId}:request_created`);
+  });
+
+  test("every retry of one event carries the same id, inside the signed body", async () => {
+    const world = await requested();
+    sent = [];
+    respond = () => new Response("busy", { status: 503 });
+
+    await world.alice.as.mutation(api.loans.approve, { loanId: world.loanId });
+    await drain(world.t);
+
+    expect(sent).toHaveLength(MAX_ATTEMPTS);
+    const ids = sent.map((request) => bodyOf(request).eventId);
+    expect(new Set(ids)).toEqual(
+      new Set([`loan:${world.loanId}:request_approved`]),
+    );
+    // Signed with the body, so it cannot be changed or removed in transit:
+    // altering it invalidates the signature.
+    const last = sent[sent.length - 1];
+    const tampered = (last.init.body as string).replace(
+      "request_approved",
+      "request_approveX",
+    );
+    expect(
+      await verifyRequest({
+        secret: SECRET,
+        rawBody: tampered,
+        headers: new Headers(last.init.headers),
+        nowMs: Date.now(),
+      }),
+    ).toEqual({ ok: false, reason: "BAD_SIGNATURE" });
+  });
+
+  test("different events, and the same event on different loans, have different ids", async () => {
+    const world = await requested();
+    await world.alice.as.mutation(api.loans.approve, { loanId: world.loanId });
+    const second = await world.carol.as.mutation(api.loans.request, {
+      toolId: world.drillId,
+      ...june(25, 26),
+    });
+    await drain(world.t);
+
+    const ids = sent.map((request) => bodyOf(request).eventId);
+    expect(ids).toHaveLength(3);
+    expect(new Set(ids).size).toBe(3);
+    expect(ids).toContain(`loan:${second}:request_created`);
+  });
+});
+
 describe("configuration fails closed", () => {
   async function requestWith(env: Record<string, string | undefined>) {
     for (const [name, value] of Object.entries(env)) {
@@ -587,6 +644,8 @@ describe("notifications:ping, the connection test", () => {
     expect(sent[0].url).toBe(WEBHOOK_URL);
     const body = bodyOf(sent[0]);
     expect(body.loanId).toBe("connection-test");
+    // A new id every time, so repeating the test is not dropped as a duplicate.
+    expect(body.eventId).toMatch(/^connection-test:\d+$/);
     // .invalid is a reserved top-level domain: it can never reach a mailbox.
     expect(body.recipient.email).toBe("tester@lendloop.invalid");
     expect(

@@ -239,15 +239,52 @@ describe("the request-notification workflow verifies before it acts", () => {
 
   test("nothing but the signature check stands between the webhook and the branch", () => {
     expect(next("Verify signature and timestamp")).toEqual([["Signature valid?"]]);
-    // true -> email, false -> 401. The email node is reachable ONLY from the
-    // true branch.
-    expect(next("Signature valid?")).toEqual([["Send email"], ["Respond 401"]]);
-    const leadsToEmail = Object.entries(workflow.connections)
-      .filter(([, outputs]) =>
-        JSON.stringify(outputs).includes('"node":"Send email"'),
-      )
-      .map(([from]) => from);
-    expect(leadsToEmail).toEqual(["Signature valid?"]);
+    // true -> continue, false -> 401.
+    expect(next("Signature valid?")).toEqual([
+      ["Already processed?"],
+      ["Respond 401"],
+    ]);
+  });
+
+  test("the email can only be reached with a valid signature AND a new event id", () => {
+    // true (seen before) -> answer 200 without sending; false -> send.
+    expect(next("Already processed?")).toEqual([
+      ["Respond 200 (already sent)"],
+      ["Send email"],
+    ]);
+    const leadsTo = (target: string) =>
+      Object.entries(workflow.connections)
+        .filter(([, outputs]) =>
+          JSON.stringify(outputs).includes(`"node":"${target}"`),
+        )
+        .map(([from]) => from);
+    expect(leadsTo("Send email")).toEqual(["Already processed?"]);
+    expect(leadsTo("Already processed?")).toEqual(["Signature valid?"]);
+    expect(next("Respond 200 (already sent)")).toEqual([]);
+  });
+
+  test("an event is remembered only after its email went out", () => {
+    // If sending fails, the run errors before "Remember event", so the id is
+    // not recorded and the sender's retry is processed normally.
+    expect(next("Send email")).toEqual([["Remember event"]]);
+    expect(next("Remember event")).toEqual([["Respond 200"]]);
+    const remember: string = node("Remember event").parameters.jsCode;
+    expect(remember).toContain("$getWorkflowStaticData('global')");
+    expect(remember).toContain("processed[eventId] = now");
+    // The list cannot grow without bound.
+    expect(remember).toMatch(/KEEP_MS/);
+    expect(remember).toMatch(/MAX_ENTRIES/);
+  });
+
+  test("the duplicate check runs after the signature check, never before", () => {
+    const code: string = node("Verify signature and timestamp").parameters.jsCode;
+
+    // An unsigned request must not be able to probe which events were sent.
+    expect(code.indexOf("timingSafeEqual")).toBeLessThan(
+      code.indexOf("$getWorkflowStaticData"),
+    );
+    expect(code).toContain("payload.eventId");
+    expect(code).toContain("duplicate: true");
   });
 
   test("a refused request gets 401 with no detail; an accepted one 200 after the email", () => {
@@ -256,8 +293,13 @@ describe("the request-notification workflow verifies before it acts", () => {
       options: { responseCode: 401 },
     });
     expect(next("Respond 401")).toEqual([]);
-    expect(next("Send email")).toEqual([["Respond 200"]]);
+    expect(next("Respond 200")).toEqual([]);
     expect(node("Respond 200").parameters.options.responseCode).toBe(200);
+    // A repeat of an event already handled is a success for the sender: it
+    // must stop retrying.
+    expect(
+      node("Respond 200 (already sent)").parameters.options.responseCode,
+    ).toBe(200);
   });
 
   test("the check uses HMAC-SHA256 over timestamp.rawBody, a constant-time compare and both time limits", () => {

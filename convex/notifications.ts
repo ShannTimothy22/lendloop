@@ -66,6 +66,20 @@ export function notificationTypeFor(to: LoanStatus): NotificationType | null {
 }
 
 /**
+ * The idempotency key of a notification: one per loan and event. The state
+ * machine allows each event at most once per loan, so this identifies the
+ * notification, however many times delivery is attempted. It is used twice:
+ * as the key of the automationEvents record (one row, not one per attempt)
+ * and as `eventId` in the payload (one email, not one per attempt).
+ */
+export function notificationKey(
+  loanId: Id<"loans">,
+  type: NotificationType,
+): string {
+  return `loan:${loanId}:${type}`;
+}
+
+/**
  * Who is told: always the party who did NOT act. They are the one who does
  * not already know.
  *
@@ -133,6 +147,11 @@ const eventArgs = {
  * identifier, the tool's description and condition, and the name of an admin.
  */
 const payloadValidator = v.object({
+  // The event's idempotency key (see notificationKey). It is identical on
+  // every retry of the same event, so the receiver can tell "the same event
+  // again" from "a new event" and send the email only once. Being part of
+  // the body, it is covered by the signature.
+  eventId: v.string(),
   event: automationEventTypeValidator,
   loanId: v.id("loans"),
   toolName: v.string(),
@@ -193,6 +212,7 @@ export const prepare = internalQuery({
     return {
       kind: "send" as const,
       payload: {
+        eventId: notificationKey(loan._id, args.type),
         event: args.type,
         loanId: loan._id,
         toolName: args.toolName,
@@ -281,9 +301,7 @@ export const deliver = internalAction({
     await ctx.runMutation(internal.automationEvents.record, {
       loanId: event.loanId,
       type: event.type,
-      // One record per loan and event. The state machine allows each event at
-      // most once per loan, so this key is unique to the notification.
-      idempotencyKey: `loan:${event.loanId}:${event.type}`,
+      idempotencyKey: notificationKey(event.loanId, event.type),
       status: outcome.status,
       reason: outcome.status === "sent" ? undefined : outcome.reason,
       attempt,
@@ -429,6 +447,8 @@ export const ping = internalAction({
     const outcome = await postSigned(
       config,
       JSON.stringify({
+        // Unique per run: a repeated test must not be dropped as a duplicate.
+        eventId: `connection-test:${Date.now()}`,
         event: "request_created",
         loanId: "connection-test",
         toolName: "Connection test (not a real loan)",

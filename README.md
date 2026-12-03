@@ -74,7 +74,9 @@ Other commands:
 
 - `npm run n8n:smoke` tests the workflow without Convex: one correctly signed
   request must produce one email, and six forged, altered, stale or unsigned
-  ones must each get `401` and no email. Add `-- --tunnel` to go through the
+  ones must each get `401` and no email. It also sends the valid event two
+  more times and expects `200` with no second email. Add `-- --tunnel` to go
+  through the
   public address.
 - `npx convex run notifications:ping` repeats the connection test.
 - `npm run n8n:export` writes workflows edited in the n8n editor back to

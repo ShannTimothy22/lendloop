@@ -3,7 +3,8 @@
 // Checks workflow 1 on its own, without Convex: posts a correctly signed
 // sample event straight to the local n8n and expects one email in the mock
 // inbox, then posts requests that must be refused and expects 401 and no
-// further email. The secret is read from n8n/.env and never printed.
+// further email. The valid event is also sent again twice and must not
+// produce a second email. The secret is read from n8n/.env and never printed.
 //
 //   npm run n8n:smoke                 against http://localhost:5678
 //   npm run n8n:smoke -- --tunnel     through the public tunnel and gateway
@@ -20,7 +21,10 @@ if (process.argv.includes("--tunnel")) {
 }
 const url = base + WEBHOOK_PATH;
 
+// A new event id on every run, so that this run is not mistaken for a repeat
+// of the last one. Within the run, the SAME body is sent more than once.
 const sample = JSON.stringify({
+  eventId: `smoke:${Date.now()}`,
   event: "request_created",
   loanId: "smoke-test",
   toolName: "Smoke test drill <b>not bold</b>",
@@ -71,6 +75,14 @@ console.log(`Posting to ${url}\n`);
 const now = nowSeconds();
 
 await check("valid signature", 200, 1, () =>
+  post(sample, signedHeaders(secret, now, sample)),
+);
+// What a retry looks like: the sender did not get our answer and sends the
+// same event again, freshly signed. It is accepted, and not emailed twice.
+await check("the same event again (a retry)", 200, 0, () =>
+  post(sample, signedHeaders(secret, nowSeconds(), sample)),
+);
+await check("and a third time, byte for byte (a replay)", 200, 0, () =>
   post(sample, signedHeaders(secret, now, sample)),
 );
 await check("wrong secret", 401, 0, () =>

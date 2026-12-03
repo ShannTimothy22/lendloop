@@ -47,9 +47,15 @@ has run at least once).
 
 ```bash
 npm run n8n:setup      # once: create the two signing secrets
-docker compose up -d   # n8n, mock inbox, gateway, tunnel (first start: ~1 min)
+docker compose up -d   # n8n, mock inbox, gateway, tunnel
 npm run n8n:connect    # give Convex the tunnel address and test the connection
 ```
+
+`docker compose up -d` returns before n8n is ready: n8n needs about 30 seconds
+to start, and about a minute the very first time. You do not have to wait
+yourself. `n8n:connect` can be run right away; it waits (up to four minutes)
+until the workflow answers, and if it never does it says so and changes
+nothing.
 
 `n8n:connect` ends with "Connection test passed" and a test email in the mock
 inbox at <http://localhost:8025>. From then on, creating, approving, declining,

@@ -1,0 +1,295 @@
+{
+  "id": "lendloopOverdueRemind1",
+  "name": "LendLoop 2: Overdue reminders",
+  "active": false,
+  "nodes": [
+    {
+      "id": "1c2d8d2f-7b51-4a1f-8e6c-2a3b4c5d6e01",
+      "name": "Every day at 08:00 UTC",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "1c2d8d2f-7b51-4a1f-8e6c-2a3b4c5d6e09",
+      "name": "Run now",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        180
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "1c2d8d2f-7b51-4a1f-8e6c-2a3b4c5d6e02",
+      "name": "Sign the request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Signs the request for today's overdue loans. A GET has no body, so the\n// signed message is the timestamp followed by a dot.\nconst crypto = require('crypto');\n\n// The secret and the address come from the container's environment; this\n// workflow holds only their names.\nconst secret = $env.CONVEX_HTTP_SECRET;\nif (typeof secret !== 'string' || secret.length < 32) {\n  throw new Error('CONVEX_HTTP_SECRET is not set (run: npm run n8n:setup).');\n}\nconst base = String($env.CONVEX_SITE_URL ?? '').replace(/\\/+$/, '');\n// The signed request must not travel in the clear. Plain http is accepted\n// only for a Convex backend running on this machine.\nif (!/^https:\\/\\//.test(base) && !/^http:\\/\\/(localhost|127\\.0\\.0\\.1|host\\.docker\\.internal)(:\\d+)?$/.test(base)) {\n  throw new Error('CONVEX_SITE_URL is not set to an https address (run: npm run n8n:setup).');\n}\n\n// signature = hex( HMAC-SHA256( secret, timestamp + \".\" + rawBody ) )\n// The same scheme as convex/hmac.ts, which verifies it on the other side.\nconst sign = (rawBody) => {\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const signature = crypto\n    .createHmac('sha256', secret)\n    .update(timestamp + '.' + rawBody)\n    .digest('hex');\n  return { timestamp, signature };\n};\n\nreturn [{\n  json: {\n    url: base + '/automation/overdue-loans',\n    ...sign(''),\n  },\n}];\n"
+      }
+    },
+    {
+      "id": "1c2d8d2f-7b51-4a1f-8e6c-2a3b4c5d6e03",
+      "name": "Fetch overdue loans",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      }
+    },
+    {
+      "id": "1c2d8d2f-7b51-4a1f-8e6c-2a3b4c5d6e04",
+      "name": "One reminder per loan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// One item per overdue loan, with the reminder text ready to send.\n// No overdue loans means no items, and the workflow ends here.\nconst { reminderDate, loans } = $input.first().json;\nif (typeof reminderDate !== 'string' || !Array.isArray(loans)) {\n  throw new Error('Unexpected answer from the overdue-loans endpoint.');\n}\n\n// Values that end up in the subject line are flattened to one line, so text\n// typed by a user cannot add mail headers.\nconst oneLine = (value) =>\n  String(value ?? '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').trim().slice(0, 120);\n\nreturn loans.map((loan) => {\n  const tool = oneLine(loan.toolName) || 'the tool you borrowed';\n  const owner = oneLine(loan.ownerName) || 'its owner';\n  const name = oneLine(loan.borrower?.name) || 'neighbor';\n  return {\n    json: {\n      // Echoed back to Convex with the result; together they are the key\n      // that makes the write-back idempotent.\n      loanId: loan.loanId,\n      reminderDate,\n      to: String(loan.borrower?.email ?? ''),\n      subject: 'LendLoop: please return ' + tool,\n      // Plain text on purpose: names are user input.\n      text: 'Hi ' + name + ',\\n\\n' + tool + ' was due back on ' + loan.endDate +\n        '. Please return it to ' + owner + ' as soon as you can. ' +\n        'Nobody else can book it until ' + owner + ' has it back.\\n\\nLendLoop',\n    },\n  };\n});\n"
+      }
+    },
+    {
+      "id": "1c2d8d2f-7b51-4a1f-8e6c-2a3b4c5d6e05",
+      "name": "Send reminder",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        880,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "smtp": {
+          "id": "lendloopMailpitSmtp1",
+          "name": "Mailpit (local mock inbox)"
+        }
+      },
+      "parameters": {
+        "fromEmail": "LendLoop <notifications@lendloop.local>",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      }
+    },
+    {
+      "id": "1c2d8d2f-7b51-4a1f-8e6c-2a3b4c5d6e06",
+      "name": "Sign result: sent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        -100
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Builds and signs the result for this loan: the reminder was sent.\n// The body is serialized once, here; these exact bytes are signed and sent.\nconst crypto = require('crypto');\n\n// The secret and the address come from the container's environment; this\n// workflow holds only their names.\nconst secret = $env.CONVEX_HTTP_SECRET;\nif (typeof secret !== 'string' || secret.length < 32) {\n  throw new Error('CONVEX_HTTP_SECRET is not set (run: npm run n8n:setup).');\n}\nconst base = String($env.CONVEX_SITE_URL ?? '').replace(/\\/+$/, '');\n// The signed request must not travel in the clear. Plain http is accepted\n// only for a Convex backend running on this machine.\nif (!/^https:\\/\\//.test(base) && !/^http:\\/\\/(localhost|127\\.0\\.0\\.1|host\\.docker\\.internal)(:\\d+)?$/.test(base)) {\n  throw new Error('CONVEX_SITE_URL is not set to an https address (run: npm run n8n:setup).');\n}\n\n// signature = hex( HMAC-SHA256( secret, timestamp + \".\" + rawBody ) )\n// The same scheme as convex/hmac.ts, which verifies it on the other side.\nconst sign = (rawBody) => {\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const signature = crypto\n    .createHmac('sha256', secret)\n    .update(timestamp + '.' + rawBody)\n    .digest('hex');\n  return { timestamp, signature };\n};\n\nconst loan = $('One reminder per loan').item.json;\nconst rawBody = JSON.stringify({\n  loanId: loan.loanId,\n  reminderDate: loan.reminderDate,\n  status: 'sent',\n});\n\nreturn {\n  json: {\n    url: base + '/automation/reminder-result',\n    rawBody,\n    ...sign(rawBody),\n  },\n};\n"
+      }
+    },
+    {
+      "id": "1c2d8d2f-7b51-4a1f-8e6c-2a3b4c5d6e07",
+      "name": "Sign result: failed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        100
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Builds and signs the result for this loan: the reminder could not be sent.\n// The body is serialized once, here; these exact bytes are signed and sent.\nconst crypto = require('crypto');\n\n// The secret and the address come from the container's environment; this\n// workflow holds only their names.\nconst secret = $env.CONVEX_HTTP_SECRET;\nif (typeof secret !== 'string' || secret.length < 32) {\n  throw new Error('CONVEX_HTTP_SECRET is not set (run: npm run n8n:setup).');\n}\nconst base = String($env.CONVEX_SITE_URL ?? '').replace(/\\/+$/, '');\n// The signed request must not travel in the clear. Plain http is accepted\n// only for a Convex backend running on this machine.\nif (!/^https:\\/\\//.test(base) && !/^http:\\/\\/(localhost|127\\.0\\.0\\.1|host\\.docker\\.internal)(:\\d+)?$/.test(base)) {\n  throw new Error('CONVEX_SITE_URL is not set to an https address (run: npm run n8n:setup).');\n}\n\n// signature = hex( HMAC-SHA256( secret, timestamp + \".\" + rawBody ) )\n// The same scheme as convex/hmac.ts, which verifies it on the other side.\nconst sign = (rawBody) => {\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const signature = crypto\n    .createHmac('sha256', secret)\n    .update(timestamp + '.' + rawBody)\n    .digest('hex');\n  return { timestamp, signature };\n};\n\nconst loan = $('One reminder per loan').item.json;\nconst rawBody = JSON.stringify({\n  loanId: loan.loanId,\n  reminderDate: loan.reminderDate,\n  status: 'failed',\n  // A fixed code, never the mail server's message: that can contain an address.\n  reason: 'EMAIL_SEND_FAILED',\n});\n\nreturn {\n  json: {\n    url: base + '/automation/reminder-result',\n    rawBody,\n    ...sign(rawBody),\n  },\n};\n"
+      }
+    },
+    {
+      "id": "1c2d8d2f-7b51-4a1f-8e6c-2a3b4c5d6e08",
+      "name": "Report result to Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {
+          "timeout": 15000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every day at 08:00 UTC": {
+      "main": [
+        [
+          {
+            "node": "Sign the request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run now": {
+      "main": [
+        [
+          {
+            "node": "Sign the request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign the request": {
+      "main": [
+        [
+          {
+            "node": "Fetch overdue loans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch overdue loans": {
+      "main": [
+        [
+          {
+            "node": "One reminder per loan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One reminder per loan": {
+      "main": [
+        [
+          {
+            "node": "Send reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send reminder": {
+      "main": [
+        [
+          {
+            "node": "Sign result: sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sign result: failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign result: sent": {
+      "main": [
+        [
+          {
+            "node": "Report result to Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign result: failed": {
+      "main": [
+        [
+          {
+            "node": "Report result to Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

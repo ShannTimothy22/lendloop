@@ -11,7 +11,8 @@
     "n8n:setup": "node scripts/n8n-setup.mjs",
     "n8n:connect": "node scripts/n8n-connect.mjs",
     "n8n:smoke": "node scripts/n8n-smoke.mjs",
-    "n8n:export": "node scripts/n8n-export.mjs"
+    "n8n:export": "node scripts/n8n-export.mjs",
+    "n8n:remind": "node scripts/n8n-remind.mjs"
   },
   "dependencies": {
     "@clerk/nextjs": "^7.10.11",

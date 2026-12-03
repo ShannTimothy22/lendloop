@@ -18,6 +18,7 @@ import type * as loanStatus from "../loanStatus.js";
 import type * as loans from "../loans.js";
 import type * as notifications from "../notifications.js";
 import type * as reminders from "../reminders.js";
+import type * as setup from "../setup.js";
 import type * as tools from "../tools.js";
 import type * as users from "../users.js";
 import type * as views from "../views.js";
@@ -39,6 +40,7 @@ declare const fullApi: ApiFromModules<{
   loans: typeof loans;
   notifications: typeof notifications;
   reminders: typeof reminders;
+  setup: typeof setup;
   tools: typeof tools;
   users: typeof users;
   views: typeof views;

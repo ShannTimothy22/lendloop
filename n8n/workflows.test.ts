@@ -22,7 +22,11 @@ const credentialFiles = import.meta.glob<string>("./credentials/*.json", {
 });
 
 /** Environment variables a workflow may read, all documented in .env.example. */
-const ALLOWED_ENV = ["N8N_WEBHOOK_SECRET", "CONVEX_HTTP_SECRET"];
+const ALLOWED_ENV = [
+  "N8N_WEBHOOK_SECRET",
+  "CONVEX_HTTP_SECRET",
+  "CONVEX_SITE_URL",
+];
 
 /** The only email address that belongs in these files: the sender. */
 const ALLOWED_EMAILS = ["notifications@lendloop.local"];
@@ -317,6 +321,115 @@ describe("the request-notification workflow verifies before it acts", () => {
 
   test("the email is plain text and sent through the credential, not inline settings", () => {
     const email = node("Send email");
+
+    expect(email.parameters.emailFormat).toBe("text");
+    expect(email.credentials).toEqual({
+      smtp: { id: "lendloopMailpitSmtp1", name: "Mailpit (local mock inbox)" },
+    });
+  });
+});
+
+/** Small helpers for reading one workflow file. */
+function load(fileName: string) {
+  const workflow = JSON.parse(workflowFiles[`./workflows/${fileName}`]);
+  return {
+    workflow,
+    node: (name: string) =>
+      workflow.nodes.find((candidate: { name: string }) => candidate.name === name),
+    next: (name: string): string[][] =>
+      (workflow.connections[name]?.main ?? []).map(
+        (branch: { node: string }[]) => branch.map((link) => link.node),
+      ),
+  };
+}
+
+describe("the overdue-reminder workflow", () => {
+  const { workflow, node, next } = load("overdue-reminders.json");
+
+  test("runs daily, and can be started by hand, through the same path", () => {
+    expect(node("Every day at 08:00 UTC").parameters.rule.interval).toEqual([
+      { field: "days", daysInterval: 1, triggerAtHour: 8, triggerAtMinute: 0 },
+    ]);
+    expect(next("Every day at 08:00 UTC")).toEqual([["Sign the request"]]);
+    expect(next("Run now")).toEqual([["Sign the request"]]);
+    expect(next("Sign the request")).toEqual([["Fetch overdue loans"]]);
+    expect(next("Fetch overdue loans")).toEqual([["One reminder per loan"]]);
+    expect(next("One reminder per loan")).toEqual([["Send reminder"]]);
+  });
+
+  test("every request to Convex is signed with this direction's secret, read by name", () => {
+    const signers = ["Sign the request", "Sign result: sent", "Sign result: failed"];
+    for (const name of signers) {
+      const code: string = node(name).parameters.jsCode;
+      expect(code, name).toContain("$env.CONVEX_HTTP_SECRET");
+      // Not the secret of the other direction.
+      expect(code, name).not.toContain("N8N_WEBHOOK_SECRET");
+      expect(code, name).toContain("createHmac('sha256', secret)");
+      expect(code, name).toContain("timestamp + '.' + rawBody");
+      // Refuses to send a signed request over plain http to another machine.
+      expect(code, name).toMatch(/https:/);
+    }
+    // No HTTP node talks to Convex without the two signature headers.
+    const httpNodes = workflow.nodes.filter(
+      (candidate: { type: string }) => candidate.type === "n8n-nodes-base.httpRequest",
+    );
+    expect(httpNodes.length).toBe(2);
+    for (const http of httpNodes) {
+      expect(
+        http.parameters.headerParameters.parameters.map((h: { name: string }) => h.name),
+      ).toEqual(["x-lendloop-timestamp", "x-lendloop-signature"]);
+      // The address comes from the signing node, never typed into the node.
+      expect(http.parameters.url).toBe("={{ $json.url }}");
+    }
+  });
+
+  test("the result is sent as the exact bytes that were signed", () => {
+    expect(node("Report result to Convex").parameters).toMatchObject({
+      method: "POST",
+      sendBody: true,
+      contentType: "raw",
+      rawContentType: "application/json",
+      body: "={{ $json.rawBody }}",
+    });
+    for (const name of ["Sign result: sent", "Sign result: failed"]) {
+      const code: string = node(name).parameters.jsCode;
+      // One JSON.stringify, whose result is both signed and sent.
+      expect(code.match(/JSON\.stringify\(/g)).toHaveLength(1);
+      expect(code).toContain("...sign(rawBody)");
+      expect(code).toContain("loanId: loan.loanId");
+      expect(code).toContain("reminderDate: loan.reminderDate");
+    }
+  });
+
+  test("one borrower's mail failing is reported as failed and does not stop the others", () => {
+    const email = node("Send reminder");
+
+    expect(email.onError).toBe("continueErrorOutput");
+    expect(next("Send reminder")).toEqual([
+      ["Sign result: sent"],
+      ["Sign result: failed"],
+    ]);
+    expect(next("Sign result: sent")).toEqual([["Report result to Convex"]]);
+    expect(next("Sign result: failed")).toEqual([["Report result to Convex"]]);
+    const failed: string = node("Sign result: failed").parameters.jsCode;
+    expect(failed).toContain("status: 'failed'");
+    // A fixed code, never the mail server's own message.
+    expect(failed).toContain("reason: 'EMAIL_SEND_FAILED'");
+    expect(failed).not.toMatch(/error\.message|\$json\.error/);
+    expect(node("Sign result: sent").parameters.jsCode).toContain("status: 'sent'");
+  });
+
+  test("the nodes that talk to something else retry before giving up", () => {
+    for (const name of ["Fetch overdue loans", "Send reminder", "Report result to Convex"]) {
+      const candidate = node(name);
+      expect(candidate.retryOnFail, name).toBe(true);
+      expect(candidate.maxTries, name).toBeGreaterThanOrEqual(3);
+      expect(candidate.waitBetweenTries, name).toBeGreaterThan(0);
+    }
+  });
+
+  test("reminders are plain text and go through the credential", () => {
+    const email = node("Send reminder");
 
     expect(email.parameters.emailFormat).toBe("text");
     expect(email.credentials).toEqual({

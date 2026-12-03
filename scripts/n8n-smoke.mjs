@@ -6,13 +6,19 @@
 // further email. The valid event is also sent again twice and must not
 // produce a second email. The secret is read from n8n/.env and never printed.
 //
+// It then checks the other direction, the Convex HTTP endpoints that n8n
+// calls: unsigned and wrongly signed requests must get 401, a correctly
+// signed one must be accepted. Those checks read the list of overdue loans
+// (only its size is printed) and write nothing.
+//
 //   npm run n8n:smoke                 against http://localhost:5678
 //   npm run n8n:smoke -- --tunnel     through the public tunnel and gateway
 import { createHmac } from "node:crypto";
 import { WEBHOOK_PATH, fail, readN8nEnv } from "./n8n-lib.mjs";
 
 const MAILPIT = "http://localhost:8025";
-const secret = readN8nEnv().N8N_WEBHOOK_SECRET;
+const env = readN8nEnv();
+const secret = env.N8N_WEBHOOK_SECRET;
 
 let base = "http://localhost:5678";
 if (process.argv.includes("--tunnel")) {
@@ -107,6 +113,85 @@ await check("fresh timestamp on an old signature", 401, 0, () =>
   }),
 );
 await check("no signature headers", 401, 0, () => post(sample, {}));
+
+// ---------------------------------------------------------------------------
+// n8n -> Convex: the signed HTTP endpoints
+// ---------------------------------------------------------------------------
+
+const convexBase = (env.CONVEX_SITE_URL ?? "").replace(/\/+$/, "");
+if (!convexBase) {
+  fail("CONVEX_SITE_URL is missing from n8n/.env. Run `npm run n8n:setup`.");
+}
+console.log("\nConvex HTTP endpoints (the deployment in n8n/.env)\n");
+
+function expectStatus(label, expected, actual, extra = "") {
+  const ok = actual === expected;
+  results.push(ok);
+  console.log(
+    `${ok ? "PASS" : "FAIL"}  ${label}: HTTP ${actual}${extra}` +
+      (ok ? "" : `  (expected HTTP ${expected})`),
+  );
+}
+const convex = (path, method, headers, body) =>
+  fetch(convexBase + path, {
+    method,
+    headers: { "content-type": "application/json", ...headers },
+    ...(body === undefined ? {} : { body }),
+  });
+
+const overdue = "/automation/overdue-loans";
+expectStatus("list overdue loans, unsigned", 401, (await convex(overdue, "GET", {})).status);
+expectStatus(
+  "list overdue loans, signed with the other direction's secret",
+  401,
+  (await convex(overdue, "GET", signedHeaders(env.N8N_WEBHOOK_SECRET, nowSeconds(), ""))).status,
+);
+expectStatus(
+  "list overdue loans, timestamp six minutes old",
+  401,
+  (await convex(overdue, "GET", signedHeaders(env.CONVEX_HTTP_SECRET, nowSeconds() - 360, ""))).status,
+);
+{
+  const response = await convex(
+    overdue,
+    "GET",
+    signedHeaders(env.CONVEX_HTTP_SECRET, nowSeconds(), ""),
+  );
+  let extra = "";
+  if (response.status === 200) {
+    const { reminderDate, loans } = await response.json();
+    extra = `, ${loans.length} overdue loan(s) to remind on ${reminderDate}`;
+  }
+  expectStatus("list overdue loans, correctly signed", 200, response.status, extra);
+}
+
+// A result for a loan that does not exist: the signature is accepted, the
+// content is refused, and nothing is recorded.
+const bogus = JSON.stringify({
+  loanId: "smoke-test-not-a-loan",
+  reminderDate: new Date().toISOString().slice(0, 10),
+  status: "sent",
+});
+const result = "/automation/reminder-result";
+expectStatus("report a result, unsigned", 401, (await convex(result, "POST", {}, bogus)).status);
+expectStatus(
+  "report a result, body changed after signing",
+  401,
+  (
+    await convex(
+      result,
+      "POST",
+      signedHeaders(env.CONVEX_HTTP_SECRET, nowSeconds(), bogus),
+      bogus.replace("sent", "failed"),
+    )
+  ).status,
+);
+expectStatus(
+  "report a result for a loan that does not exist, correctly signed",
+  404,
+  (await convex(result, "POST", signedHeaders(env.CONVEX_HTTP_SECRET, nowSeconds(), bogus), bogus))
+    .status,
+);
 
 if (results.includes(false)) {
   fail("Smoke test FAILED.");

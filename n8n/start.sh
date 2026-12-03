@@ -42,7 +42,7 @@ n8n import:credentials --input=/setup/credentials/mailpit-smtp.json
 n8n import:workflow --separate --input=/setup/workflows
 
 # An imported workflow is a draft. Publishing is what makes its webhook live.
-for id in lendloopRequestNotif1; do
+for id in lendloopRequestNotif1 lendloopOverdueRemind1; do
   n8n publish:workflow --id="$id"
 done
 

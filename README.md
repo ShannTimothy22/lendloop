@@ -37,10 +37,17 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 
 ## Automation (n8n)
 
-n8n runs locally in Docker and sends the emails. The app's backend (Convex)
-runs in the cloud, so it reaches the local n8n through a tunnel that is part of
-the same `docker compose` setup. Emails go to a mock inbox, never to a real
-mailbox.
+n8n runs locally in Docker and sends the emails. There are two workflows:
+
+1. **Request notification.** When a borrow request is created or changes
+   status, Convex calls an n8n webhook and the other party gets an email.
+2. **Overdue reminders.** Once a day (08:00 UTC) n8n asks Convex which loans
+   are overdue, emails each borrower, and reports back per loan whether that
+   worked.
+
+The app's backend (Convex) runs in the cloud, so it reaches the local n8n
+through a tunnel that is part of the same `docker compose` setup. Emails go to
+a mock inbox, never to a real mailbox.
 
 You need Docker Desktop running and the app already set up (`npx convex dev`
 has run at least once).
@@ -75,9 +82,14 @@ Other commands:
 - `npm run n8n:smoke` tests the workflow without Convex: one correctly signed
   request must produce one email, and six forged, altered, stale or unsigned
   ones must each get `401` and no email. It also sends the valid event two
-  more times and expects `200` with no second email. Add `-- --tunnel` to go
-  through the
-  public address.
+  more times and expects `200` with no second email. Then it checks the
+  Convex endpoints the same way (unsigned and wrongly signed requests get
+  `401`). Add `-- --tunnel` to go through the public address.
+- `npm run n8n:remind` runs the overdue-reminder workflow now instead of
+  waiting for 08:00 UTC. To see a reminder, a loan has to be overdue: in the
+  Convex dashboard (Data → `loans`), set an approved loan's `startDate` and
+  `endDate` to dates at least two days in the past, then run the command. A
+  loan is reminded at most once per day.
 - `npx convex run notifications:ping` repeats the connection test.
 - `npm run n8n:export` writes workflows edited in the n8n editor back to
   `n8n/workflows/`. Edits that are not exported are replaced by the files on
@@ -86,10 +98,20 @@ Other commands:
 
 How it is secured:
 
-- **Signed requests.** Convex signs every notification with HMAC-SHA256 over
-  `timestamp + "." + body`, using a secret only Convex and n8n hold. The
-  workflow recomputes it, compares in constant time, and refuses anything more
-  than five minutes old. An invalid request gets `401` and sends nothing.
+- **Signed requests, in both directions.** Every call between Convex and n8n
+  carries an HMAC-SHA256 signature over `timestamp + "." + body`. The
+  receiving side recomputes it, compares in constant time, and refuses
+  anything more than five minutes old. An invalid request gets `401` and
+  nothing happens. Each direction has its own secret (`N8N_WEBHOOK_SECRET` for
+  Convex → n8n, `CONVEX_HTTP_SECRET` for n8n → Convex), so one leaking does
+  not open the other.
+- **No unauthenticated endpoint.** Convex's HTTP endpoints
+  (`GET /automation/overdue-loans`, `POST /automation/reminder-result`) can
+  only be defined through one wrapper that verifies the signature before the
+  handler runs; a lint rule and a test enforce that.
+- **Idempotent write-backs.** A reminder result is stored under loan id +
+  date, so n8n retrying a report never creates a second record, and a loan
+  already reminded today is not listed again.
 - **Secrets stay out of the repo.** `npm run n8n:setup` generates them and
   writes them to `n8n/.env` (gitignored) and to the Convex deployment's
   environment variables, nowhere else. The workflow files refer to them by
@@ -99,9 +121,11 @@ How it is secured:
   at n8n but at a small gateway that forwards a single path
   (`POST /webhook/lendloop-loan-events`) and answers `404` to everything else,
   so the n8n editor and its login are not reachable from the internet.
-- **Minimal data.** A notification carries the event, the loan id, the tool
-  name, the dates, who acted, and the recipient's name and email. Nothing else
-  leaves the database.
+- **Minimal data.** A notification carries the event and its id, the loan id,
+  the tool name, the dates, who acted, and the recipient's name and email. The
+  overdue list carries the loan id, the tool name, the due date, the owner's
+  name, and the borrower's name and email. Nothing else leaves the database,
+  and a borrower without a verified email is not sent to n8n at all.
 - **No silent failures.** Each notification ends as a row in the
   `automationEvents` table: `sent`, `failed` (with the reason, after retries)
   or `skipped` (for example `NO_VERIFIED_EMAIL`). A failed notification never

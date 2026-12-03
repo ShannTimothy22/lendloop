@@ -141,6 +141,13 @@ export default defineSchema({
     status: automationStatusValidator,
     // Machine-readable, e.g. "NO_VERIFIED_EMAIL", "HTTP_503". Absent on sent.
     reason: v.optional(v.string()),
+    // Which party the message was for, as a role, not an identity. It decides
+    // who may see the event on the loan (convex/views.ts): an event about a
+    // message to the borrower is the borrower's to see. Absent on a
+    // workflow_error, which is nobody's in particular.
+    recipient: v.optional(
+      v.union(v.literal("owner"), v.literal("borrower")),
+    ),
     // Only on a workflow_error: which workflow, node and execution, so an
     // admin can find the run in n8n. Built by the server from validated
     // labels; never an error message, which could quote personal data.

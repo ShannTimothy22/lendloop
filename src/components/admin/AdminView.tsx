@@ -21,6 +21,7 @@ import {
   cardClass,
   mutedClass,
 } from "@/components/ui/States";
+import { describeAll, describeProblem } from "@/lib/automationLabels";
 import { CATEGORY_LABELS } from "@/lib/toolLabels";
 import { useAsyncAction } from "@/lib/useAsyncAction";
 import { useToday } from "@/lib/useToday";
@@ -28,6 +29,9 @@ import { useToday } from "@/lib/useToday";
 export type AdminLoan = FunctionReturnType<typeof api.loans.listAll>[number];
 export type AdminPerson = FunctionReturnType<
   typeof api.users.listForAdmin
+>[number];
+export type AutomationProblem = FunctionReturnType<
+  typeof api.automationEvents.recentProblems
 >[number];
 
 /**
@@ -37,8 +41,9 @@ export type AdminPerson = FunctionReturnType<
  * navigation is hidden for non-admins, but neither is what keeps this data
  * private. This file is shipped to every browser, and `current.user.role` is
  * just a value in the page's memory that anyone can change in dev tools. What
- * stops a regular user is on the server: loans.listAll and users.listForAdmin
- * are adminQuery, setTrustedLender is adminMutation, and tools.remove checks
+ * stops a regular user is on the server: loans.listAll, users.listForAdmin
+ * and automationEvents.recentProblems are adminQuery, setTrustedLender is
+ * adminMutation, and tools.remove checks
  * owner-or-admin. Each one looks up the caller's role in the database on
  * every call and answers FORBIDDEN, however the request was made.
  *
@@ -64,6 +69,7 @@ function AdminPanels() {
   const loans = useUserQuery(api.loans.listAll);
   const tools = useUserQuery(api.tools.list, {});
   const people = useUserQuery(api.users.listForAdmin);
+  const problems = useUserQuery(api.automationEvents.recentProblems);
   const today = useToday();
 
   return (
@@ -73,6 +79,9 @@ function AdminPanels() {
       </PageHeading>
       <AdminSection title="All loans">
         <AdminLoans loans={loans} today={today} />
+      </AdminSection>
+      <AdminSection title="Automation problems">
+        <AutomationProblems problems={problems} today={today} />
       </AdminSection>
       <AdminSection title="Listings">
         <AdminListings tools={tools} />
@@ -123,7 +132,49 @@ export function AdminLoans({
           endDate={loan.endDate}
           status={loan.status}
           today={today}
+          activity={describeAll(loan.activity, { viewer: "admin", today })}
         />
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * Notifications, reminders and n8n runs that failed or were skipped. This is
+ * where "nothing fails silently" ends up: a failed run of a workflow belongs
+ * to no loan, so without this list it would be visible only inside n8n.
+ */
+export function AutomationProblems({
+  problems,
+  today,
+}: {
+  problems: AutomationProblem[] | undefined;
+  today: string | null;
+}) {
+  if (problems === undefined || today === null) {
+    return <LoadingRows rows={2} />;
+  }
+  if (problems.length === 0) {
+    return (
+      <EmptyState title="Nothing has failed or been skipped">
+        Every notification and reminder so far was sent.
+      </EmptyState>
+    );
+  }
+  return (
+    <ul className={`${cardClass} divide-y divide-zinc-200 text-sm dark:divide-zinc-800`}>
+      {problems.map((problem) => (
+        <li
+          key={problem._id}
+          className="flex flex-wrap items-start justify-between gap-2 py-2 first:pt-0 last:pb-0"
+        >
+          <span className="min-w-0 break-words">
+            {describeProblem(problem, today)}
+          </span>
+          <Badge tone={problem.status === "failed" ? "red" : "amber"}>
+            {problem.status === "failed" ? "Failed" : "Skipped"}
+          </Badge>
+        </li>
       ))}
     </ul>
   );

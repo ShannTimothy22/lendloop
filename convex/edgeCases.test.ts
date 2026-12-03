@@ -428,6 +428,8 @@ describe("6. roles can only be changed with deploy access", () => {
         .map((fn) => fn.path)
         .sort(),
     ).toEqual([
+      // Admin only (adminQuery): recent automation failures, no personal data.
+      "automationEvents.recentProblems",
       "loans.approve",
       "loans.cancel",
       "loans.decline",

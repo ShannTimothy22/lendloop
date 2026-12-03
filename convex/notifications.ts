@@ -303,6 +303,7 @@ export const deliver = internalAction({
       loanId: event.loanId,
       type: event.type,
       idempotencyKey: notificationKey(event.loanId, event.type),
+      recipient: recipientOf(event.actedBy),
       status: outcome.status,
       reason: outcome.status === "sent" ? undefined : outcome.reason,
       attempt,

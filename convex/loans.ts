@@ -23,7 +23,13 @@ import {
 } from "./loanStatus";
 import { scheduleLoanNotification } from "./notifications";
 import { loanStatusValidator } from "./schema";
-import { displayName, toolsById, usersById } from "./views";
+import {
+  activityByLoan,
+  activityValidator,
+  displayName,
+  toolsById,
+  usersById,
+} from "./views";
 
 const LIST_LIMIT = 200;
 
@@ -315,6 +321,8 @@ export const myRequests = userQuery({
       startDate: v.string(),
       endDate: v.string(),
       status: loanStatusValidator,
+      // What the automation sent the caller about this loan.
+      activity: v.array(activityValidator),
     }),
   ),
   handler: async (ctx) => {
@@ -331,6 +339,12 @@ export const myRequests = userQuery({
       ctx,
       loans.map((loan) => loan.ownerId),
     );
+    // These are the caller's own requests, so they look as the borrower.
+    const activity = await activityByLoan(
+      ctx,
+      loans.map((loan) => loan._id),
+      "borrower",
+    );
     return loans.map((loan) => ({
       _id: loan._id,
       toolName: tools.get(loan.toolId)?.name ?? null,
@@ -338,6 +352,7 @@ export const myRequests = userQuery({
       startDate: loan.startDate,
       endDate: loan.endDate,
       status: loan.status,
+      activity: activity.get(loan._id) ?? [],
     }));
   },
 });
@@ -353,6 +368,9 @@ export const incoming = userQuery({
       startDate: v.string(),
       endDate: v.string(),
       status: loanStatusValidator,
+      // What the automation sent the caller, and whether overdue reminders
+      // went out to the borrower.
+      activity: v.array(activityValidator),
     }),
   ),
   handler: async (ctx) => {
@@ -369,6 +387,12 @@ export const incoming = userQuery({
       ctx,
       loans.map((loan) => loan.borrowerId),
     );
+    // These are loans of the caller's own tools, so they look as the owner.
+    const activity = await activityByLoan(
+      ctx,
+      loans.map((loan) => loan._id),
+      "owner",
+    );
     return loans.map((loan) => ({
       _id: loan._id,
       toolName: tools.get(loan.toolId)?.name ?? null,
@@ -376,6 +400,7 @@ export const incoming = userQuery({
       startDate: loan.startDate,
       endDate: loan.endDate,
       status: loan.status,
+      activity: activity.get(loan._id) ?? [],
     }));
   },
 });
@@ -396,6 +421,8 @@ export const listAll = adminQuery({
       startDate: v.string(),
       endDate: v.string(),
       status: loanStatusValidator,
+      // Everything the automation did for this loan, with reasons.
+      activity: v.array(activityValidator),
     }),
   ),
   handler: async (ctx) => {
@@ -408,6 +435,11 @@ export const listAll = adminQuery({
       ctx,
       loans.flatMap((loan) => [loan.ownerId, loan.borrowerId]),
     );
+    const activity = await activityByLoan(
+      ctx,
+      loans.map((loan) => loan._id),
+      "admin",
+    );
     return loans.map((loan) => ({
       _id: loan._id,
       toolName: tools.get(loan.toolId)?.name ?? null,
@@ -416,6 +448,7 @@ export const listAll = adminQuery({
       startDate: loan.startDate,
       endDate: loan.endDate,
       status: loan.status,
+      activity: activity.get(loan._id) ?? [],
     }));
   },
 });

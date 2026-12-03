@@ -254,6 +254,7 @@ describe("loans.myRequests", () => {
     });
     expect(keysOf(bobs[0])).toEqual([
       "_id",
+      "activity",
       "endDate",
       "ownerName",
       "startDate",
@@ -305,6 +306,7 @@ describe("loans.incoming", () => {
     ]);
     expect(keysOf(forAlice[0])).toEqual([
       "_id",
+      "activity",
       "borrowerName",
       "endDate",
       "startDate",
@@ -348,6 +350,7 @@ describe("loans.listAll", () => {
     ]);
     expect(keysOf(all[0])).toEqual([
       "_id",
+      "activity",
       "borrowerName",
       "endDate",
       "ownerName",

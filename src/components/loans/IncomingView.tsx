@@ -8,6 +8,7 @@ import { useUserQuery } from "@/components/CurrentUserProvider";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/Dialog";
 import { EmptyState, LoadingRows, PageHeading } from "@/components/ui/States";
+import { describeAll } from "@/lib/automationLabels";
 import { formatDay, formatRange } from "@/lib/days";
 import { useAsyncAction } from "@/lib/useAsyncAction";
 import { useLatestToday, useToday } from "@/lib/useToday";
@@ -113,6 +114,11 @@ function IncomingRow({ loan, today }: { loan: IncomingLoan; today: string }) {
       status={loan.status}
       today={today}
       note={noteFor(loan, today, canCancelThisBooking)}
+      activity={describeAll(loan.activity, {
+        viewer: "owner",
+        today,
+        otherName: loan.borrowerName,
+      })}
       error={action.error}
     >
       {loan.status === "requested" && (

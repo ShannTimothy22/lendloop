@@ -99,6 +99,14 @@ Other commands:
   the next start.
 - `docker compose down` stops everything; add `-v` to also delete n8n's data.
 
+What the automation did is shown in the app. A loan card lists its latest
+events ("Overdue reminder sent to you 2 days ago", "Approval email to you
+skipped today: no verified email on file"), and the Admin page has an
+"Automation problems" list of everything that failed or was skipped, including
+failed n8n runs. Each person sees only the events about messages to
+themselves; an owner also sees whether overdue reminders went out to the
+borrower, but not why one did not. Admins see everything, with reasons.
+
 How it is secured:
 
 - **Signed requests, in both directions.** Every call between Convex and n8n

@@ -9,6 +9,7 @@ import { useUserQuery } from "@/components/CurrentUserProvider";
 import { Button, buttonClass } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/Dialog";
 import { EmptyState, LoadingRows, PageHeading } from "@/components/ui/States";
+import { describeAll } from "@/lib/automationLabels";
 import { formatDay, formatRange } from "@/lib/days";
 import { useAsyncAction } from "@/lib/useAsyncAction";
 import { useLatestToday, useToday } from "@/lib/useToday";
@@ -133,6 +134,7 @@ function RequestRow({ request, today }: { request: MyRequest; today: string }) {
       status={request.status}
       today={today}
       note={noteFor(request, today, canCancelThisBooking)}
+      activity={describeAll(request.activity, { viewer: "borrower", today })}
     >
       {/* Offered while pending, and for an approved booking until it starts.
           The server enforces both: loans.cancel refuses a loan that has

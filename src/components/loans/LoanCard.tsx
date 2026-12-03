@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { InlineError, cardClass, mutedClass } from "@/components/ui/States";
+import type { ActivityLine } from "@/lib/automationLabels";
 import { formatDay, formatRange } from "@/lib/days";
 import { LOAN_STATUS, type LoanStatus } from "@/lib/loanLabels";
 import { isOverdue, loanPhase } from "@/lib/loanPhase";
@@ -28,6 +29,7 @@ export function LoanCard({
   status,
   today,
   note,
+  activity = [],
   error = null,
   children,
 }: {
@@ -40,6 +42,12 @@ export function LoanCard({
   /** The viewer's own date, from useToday. */
   today: string;
   note?: string;
+  /**
+   * What the automation did for this loan ("Overdue reminder sent 2 days
+   * ago"), already worded for this viewer. The server decides which events a
+   * viewer gets; see convex/views.ts.
+   */
+  activity?: ActivityLine[];
   error?: string | null;
   /** Action buttons. */
   children?: ReactNode;
@@ -68,6 +76,22 @@ export function LoanCard({
         </div>
       </div>
       {note && <p className={mutedClass}>{note}</p>}
+      {activity.length > 0 && (
+        <ul className="space-y-0.5 border-t border-zinc-200 pt-2 text-xs dark:border-zinc-800">
+          {activity.map((line, index) => (
+            <li
+              key={index}
+              className={
+                line.tone === "warn"
+                  ? "text-amber-700 dark:text-amber-400"
+                  : "text-zinc-500 dark:text-zinc-400"
+              }
+            >
+              {line.text}
+            </li>
+          ))}
+        </ul>
+      )}
       <InlineError message={error} />
       {/* empty:hidden: a view may pass conditions that all render nothing
           (a closed or upcoming loan has no actions); don't leave a gap. */}

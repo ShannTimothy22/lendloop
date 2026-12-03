@@ -4,6 +4,10 @@
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
+import {
+  automationEventTypeValidator,
+  automationStatusValidator,
+} from "./schema";
 
 export const dayRangeValidator = v.object({
   startDate: v.string(),
@@ -126,4 +130,101 @@ export async function toolsById(
  */
 export function displayName(user: Doc<"users"> | undefined): string {
   return user?.name ?? "Unknown neighbor";
+}
+
+// ---------------------------------------------------------------------------
+// Automation activity on a loan
+// ---------------------------------------------------------------------------
+
+/** One line of "what the automation did" on a loan card. */
+export const activityValidator = v.object({
+  type: automationEventTypeValidator,
+  status: automationStatusValidator,
+  reason: v.optional(v.string()),
+  // When it last changed (server clock).
+  at: v.number(),
+});
+
+type Activity = {
+  type: Doc<"automationEvents">["type"];
+  status: Doc<"automationEvents">["status"];
+  reason?: string;
+  at: number;
+};
+
+/** In what capacity the caller is looking at the loan. */
+export type LoanViewer = "borrower" | "owner" | "admin";
+
+const ACTIVITY_PER_LOAN = 3;
+
+/**
+ * What one viewer may see of one event, or null for "nothing".
+ *
+ * An event is about a message to one party, so it is not simply shown to
+ * everyone on the loan: that would tell each side things about the other's
+ * account, such as that their neighbor has no verified email.
+ *
+ *   admin     everything, with the reason.
+ *   borrower  events addressed to the borrower.
+ *   owner     events addressed to the owner, plus overdue reminders (sent to
+ *             the borrower): the owner is the one waiting for the tool, so
+ *             whether a reminder went out concerns them. Why one did not go
+ *             out is about the borrower's account and is withheld.
+ *
+ * Two further cuts for the parties: an event skipped because notifications
+ * are not set up is the operator's business and is not shown at all, and the
+ * only reason passed on is NO_VERIFIED_EMAIL on the viewer's own events,
+ * because that is the one they can do something about. Technical codes
+ * (HTTP_503 and the like) go to admins only.
+ */
+function activityFor(
+  event: Doc<"automationEvents">,
+  viewer: LoanViewer,
+): Activity | null {
+  const base = { type: event.type, status: event.status, at: event.updatedAt };
+  if (viewer === "admin") {
+    return event.reason === undefined ? base : { ...base, reason: event.reason };
+  }
+  const mine = event.recipient === viewer;
+  const reminderSeenByOwner =
+    viewer === "owner" && event.type === "overdue_reminder";
+  if (!mine && !reminderSeenByOwner) {
+    return null;
+  }
+  if (event.reason === "NOT_CONFIGURED" || event.reason === "INVALID_CONFIG") {
+    return null;
+  }
+  return mine && event.reason === "NO_VERIFIED_EMAIL"
+    ? { ...base, reason: event.reason }
+    : base;
+}
+
+/**
+ * The latest few events of each loan that this viewer may see, newest first.
+ * `viewer` is fixed by the query that calls this (myRequests is the
+ * borrower's view, incoming the owner's, listAll the admin's), each of which
+ * has already limited the loans to the caller's own. It is never an argument
+ * from the client.
+ */
+export async function activityByLoan(
+  ctx: QueryCtx,
+  loanIds: Id<"loans">[],
+  viewer: LoanViewer,
+): Promise<Map<Id<"loans">, Activity[]>> {
+  const byLoan = new Map<Id<"loans">, Activity[]>();
+  await Promise.all(
+    loanIds.map(async (loanId) => {
+      const events = await ctx.db
+        .query("automationEvents")
+        .withIndex("by_loan", (q) => q.eq("loanId", loanId))
+        .collect();
+      const visible = events
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .map((event) => activityFor(event, viewer))
+        .filter((item): item is Activity => item !== null)
+        .slice(0, ACTIVITY_PER_LOAN);
+      byLoan.set(loanId, visible);
+    }),
+  );
+  return byLoan;
 }

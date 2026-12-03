@@ -6,7 +6,8 @@ const WRAPPER_HINT =
   "Define client-callable Convex functions with a wrapper from convex/functions.ts instead: " +
   "publicQuery (no auth), identityMutation (users.store only), " +
   "userQuery / userMutation (signed-in user, injects ctx.user), " +
-  "adminQuery / adminMutation (admin only). " +
+  "adminQuery / adminMutation (admin only), " +
+  "signedHttpAction (HTTP endpoint, HMAC-verified before the handler runs). " +
   "The raw builders skip authentication.";
 
 const eslintConfig = defineConfig([
@@ -14,7 +15,9 @@ const eslintConfig = defineConfig([
   ...nextTs,
   {
     // Security guardrail: the raw Convex builders register a function that
-    // anyone on the internet can call with no auth check. Only
+    // anyone on the internet can call with no auth check. That includes
+    // httpAction: an HTTP endpoint has no session at all, so the only thing
+    // protecting it is the signature check that signedHttpAction adds. Only
     // convex/functions.ts may import them (see the override below); everything
     // else must go through its wrappers so the access level is always explicit.
     rules: {
@@ -24,7 +27,7 @@ const eslintConfig = defineConfig([
           patterns: [
             {
               group: ["**/_generated/server", "**/_generated/server.js"],
-              importNames: ["query", "mutation", "action"],
+              importNames: ["query", "mutation", "action", "httpAction"],
               message: WRAPPER_HINT,
             },
           ],
@@ -32,7 +35,12 @@ const eslintConfig = defineConfig([
             {
               // The untyped builders behind the generated ones: same bypass.
               name: "convex/server",
-              importNames: ["queryGeneric", "mutationGeneric", "actionGeneric"],
+              importNames: [
+                "queryGeneric",
+                "mutationGeneric",
+                "actionGeneric",
+                "httpActionGeneric",
+              ],
               message: WRAPPER_HINT,
             },
           ],

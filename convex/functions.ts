@@ -1,6 +1,7 @@
 // The single entry point for defining client-callable Convex functions.
 //
-// This is the ONLY file allowed to import `query` / `mutation` / `action` from
+// This is the ONLY file allowed to import `query` / `mutation` / `action` /
+// `httpAction` from
 // `_generated/server` (enforced by ESLint, see eslint.config.mjs). Every other
 // file must pick one of the wrappers below, which forces whoever writes a new
 // function to state its access level by the name they import:
@@ -9,6 +10,7 @@
 //   identityMutation               Clerk identity     (users.store only)
 //   userQuery / userMutation       signed-in user     -> ctx.user
 //   adminQuery / adminMutation     signed-in admin    -> ctx.user
+//   signedHttpAction               HMAC-signed HTTP   (n8n calling us)
 //
 // Rule: no function ever takes the caller's userId as an argument. The caller
 // is always derived from ctx.auth, which Convex fills in from the verified JWT.
@@ -21,11 +23,14 @@ import {
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
+  httpAction,
   mutation,
   query,
+  type ActionCtx,
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
+import { verifyRequest } from "./hmac";
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -255,3 +260,73 @@ export const adminMutation = customMutation(
   mutation,
   customCtx(async (ctx: MutationCtx) => ({ user: await requireAdmin(ctx) })),
 );
+
+// ---------------------------------------------------------------------------
+// HTTP endpoints (n8n -> Convex)
+// ---------------------------------------------------------------------------
+
+/** Far more than any body these endpoints expect; larger ones are refused. */
+const MAX_HTTP_BODY_CHARS = 64 * 1024;
+
+// Handlers that went through signedHttpAction. http.test.ts checks every
+// registered route against this, so a route cannot be added with a raw,
+// unauthenticated handler without a test failing.
+const signedHandlers = new WeakSet<object>();
+
+export function isSignedHttpAction(handler: unknown): boolean {
+  return typeof handler === "function" && signedHandlers.has(handler);
+}
+
+export function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+/**
+ * The only way to define an HTTP endpoint. An HTTP action is reachable by
+ * anyone on the internet with no session at all, so this is the endpoint's
+ * entire authentication: the request must carry a valid HMAC signature made
+ * with CONVEX_HTTP_SECRET (see convex/hmac.ts), and the handler does not run
+ * until that has been checked.
+ *
+ *   - The body is read once, as raw text, and that exact text is what is
+ *     verified and then handed to the handler. Nothing is parsed before the
+ *     signature is known to be good.
+ *   - Every refusal is the same 401. The reason goes to our log only;
+ *     telling a forger which check failed would help them.
+ *   - The secret is this direction's own. A signature made with
+ *     N8N_WEBHOOK_SECRET (Convex -> n8n) does not open these endpoints, so a
+ *     leak of one secret does not compromise the other direction.
+ *   - If the secret is not configured, verifyRequest refuses everything.
+ *
+ * What the signature does not cover is the path: it signs the timestamp and
+ * the body. A captured request could therefore be replayed within five
+ * minutes against another endpoint. That is why each endpoint validates its
+ * body strictly (a body valid for one is not valid for another), why the
+ * write endpoints are idempotent, and why there is only one GET.
+ */
+export function signedHttpAction(
+  handler: (ctx: ActionCtx, request: { rawBody: string }) => Promise<Response>,
+) {
+  const wrapped = httpAction(async (ctx, request) => {
+    const rawBody = await request.text();
+    if (rawBody.length > MAX_HTTP_BODY_CHARS) {
+      return jsonResponse(413, { error: "payload too large" });
+    }
+    const verdict = await verifyRequest({
+      secret: process.env.CONVEX_HTTP_SECRET ?? "",
+      rawBody,
+      headers: request.headers,
+      nowMs: Date.now(),
+    });
+    if (!verdict.ok) {
+      console.warn(`Refused an HTTP request: ${verdict.reason}`);
+      return jsonResponse(401, { error: "unauthorized" });
+    }
+    return await handler(ctx, { rawBody });
+  });
+  signedHandlers.add(wrapped);
+  return wrapped;
+}

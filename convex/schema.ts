@@ -41,13 +41,20 @@ export const loanActorValidator = v.union(
   v.literal("admin"),
 );
 
-/** What happened to a loan that someone is told about. */
-export const automationEventTypeValidator = v.union(
+/** What happened to a loan that someone is told about (Convex -> n8n). */
+export const notificationTypeValidator = v.union(
   v.literal("request_created"),
   v.literal("request_approved"),
   v.literal("request_declined"),
   v.literal("request_cancelled"),
   v.literal("loan_returned"),
+);
+
+/** Everything the automation log can hold. */
+export const automationEventTypeValidator = v.union(
+  ...notificationTypeValidator.members,
+  // The daily reminder to a borrower whose loan is overdue (n8n -> Convex).
+  v.literal("overdue_reminder"),
 );
 
 export const automationStatusValidator = v.union(

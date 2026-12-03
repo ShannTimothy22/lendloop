@@ -20,7 +20,8 @@
 
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Doc, Id } from "./_generated/dataModel";
+import type { Infer } from "convex/values";
+import type { Id } from "./_generated/dataModel";
 import {
   internalAction,
   internalQuery,
@@ -28,9 +29,9 @@ import {
 } from "./_generated/server";
 import { MIN_SECRET_LENGTH, signRequest } from "./hmac";
 import type { LoanActor, LoanStatus } from "./loanStatus";
-import { automationEventTypeValidator, loanActorValidator } from "./schema";
+import { loanActorValidator, notificationTypeValidator } from "./schema";
 
-export type NotificationType = Doc<"automationEvents">["type"];
+export type NotificationType = Infer<typeof notificationTypeValidator>;
 
 /**
  * Stands in for the tool's name in the rare case the listing no longer
@@ -131,7 +132,7 @@ export async function scheduleLoanNotification(
 
 const eventArgs = {
   loanId: v.id("loans"),
-  type: automationEventTypeValidator,
+  type: notificationTypeValidator,
   actedBy: loanActorValidator,
   toolName: v.string(),
 };
@@ -152,7 +153,7 @@ const payloadValidator = v.object({
   // again" from "a new event" and send the email only once. Being part of
   // the body, it is covered by the signature.
   eventId: v.string(),
-  event: automationEventTypeValidator,
+  event: notificationTypeValidator,
   loanId: v.id("loans"),
   toolName: v.string(),
   startDate: v.string(),

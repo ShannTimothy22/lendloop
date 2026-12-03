@@ -70,6 +70,9 @@ nothing.
 `n8n:connect` ends with "Connection test passed" and a test email in the mock
 inbox at <http://localhost:8025>. From then on, creating, approving, declining,
 cancelling or returning a loan in the app sends an email to the other party.
+A cancelled loan also says in the app who cancelled it: you, the other party
+by name, or "an admin removed the listing" (which admin is not shown to
+anyone).
 
 Run `npm run n8n:connect` again after every `docker compose up` or restart: the
 tunnel gets a new random address each time it starts.

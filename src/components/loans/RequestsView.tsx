@@ -11,6 +11,7 @@ import { ConfirmDialog } from "@/components/ui/Dialog";
 import { EmptyState, LoadingRows, PageHeading } from "@/components/ui/States";
 import { describeAll } from "@/lib/automationLabels";
 import { formatDay, formatRange } from "@/lib/days";
+import { cancelledNote } from "@/lib/loanLabels";
 import { useAsyncAction } from "@/lib/useAsyncAction";
 import { useLatestToday, useToday } from "@/lib/useToday";
 import {
@@ -111,7 +112,9 @@ function noteFor(
     case "declined":
       return `${request.ownerName} declined this request.`;
     case "cancelled":
-      return "This request was cancelled.";
+      return cancelledNote(request.cancelledBy, "borrower", {
+        owner: request.ownerName,
+      });
     case "returned":
       return `Returned. ${request.ownerName} confirmed they have it back.`;
   }

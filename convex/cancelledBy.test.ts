@@ -164,3 +164,114 @@ describe("the caller cannot choose what is recorded", () => {
     expect(await loanRow(t, loanId)).not.toHaveProperty("cancelledBy");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Showing it: the three loan lists say who cancelled, as a role.
+// ---------------------------------------------------------------------------
+
+describe("the people on the loan, and admins, are told who cancelled", () => {
+  type World = Awaited<ReturnType<typeof pendingLoan>>;
+  /** What each of the three views says about the (one) loan. */
+  async function seenBy({ alice, bob, dana }: World) {
+    const [borrower] = await bob.as.query(api.loans.myRequests, {});
+    const [owner] = await alice.as.query(api.loans.incoming, {});
+    const [admin] = await dana.as.query(api.loans.listAll, {});
+    return { borrower, owner, admin };
+  }
+  const who = (views: Awaited<ReturnType<typeof seenBy>>) => ({
+    borrower: views.borrower.cancelledBy,
+    owner: views.owner.cancelledBy,
+    admin: views.admin.cancelledBy,
+  });
+  const everyone = (role: string) => ({ borrower: role, owner: role, admin: role });
+
+  test("the borrower withdrew: all three views say 'borrower'", async () => {
+    const world = await pendingLoan();
+
+    await world.bob.as.mutation(api.loans.cancel, { loanId: world.loanId });
+
+    expect(who(await seenBy(world))).toEqual(everyone("borrower"));
+  });
+
+  test("the owner cancelled a booking: all three say 'owner'", async () => {
+    const world = await pendingLoan();
+    await world.alice.as.mutation(api.loans.approve, { loanId: world.loanId });
+
+    await world.alice.as.mutation(api.loans.cancel, { loanId: world.loanId });
+
+    expect(who(await seenBy(world))).toEqual(everyone("owner"));
+  });
+
+  test("an admin removed the listing: all three say 'admin', and nothing says which admin", async () => {
+    const world = await pendingLoan();
+
+    await world.dana.as.mutation(api.tools.remove, { toolId: world.drillId });
+
+    const views = await seenBy(world);
+    expect(who(views)).toEqual(everyone("admin"));
+    // A role, not a person: neither party learns that it was Dana.
+    for (const view of [views.borrower, views.owner]) {
+      const wire = JSON.stringify(view);
+      expect(wire).not.toContain("Dana");
+      expect(wire).not.toContain(world.dana.userId);
+    }
+  });
+
+  test("the field is the role and nothing more: a cancelled loan gains exactly one key", async () => {
+    const world = await pendingLoan();
+    const before = await seenBy(world);
+
+    await world.bob.as.mutation(api.loans.cancel, { loanId: world.loanId });
+
+    const after = await seenBy(world);
+    for (const view of ["borrower", "owner", "admin"] as const) {
+      expect(before[view]).not.toHaveProperty("cancelledBy");
+      expect(Object.keys(after[view]).sort()).toEqual(
+        [...Object.keys(before[view]), "cancelledBy"].sort(),
+      );
+      expect(["borrower", "owner", "admin"]).toContain(after[view].cancelledBy);
+    }
+  });
+
+  test("a loan that is not cancelled never carries it, whatever its state", async () => {
+    const pending = await pendingLoan();
+    expect(who(await seenBy(pending))).toEqual({});
+
+    const approved = await pendingLoan();
+    await approved.alice.as.mutation(api.loans.approve, { loanId: approved.loanId });
+    expect(who(await seenBy(approved))).toEqual({});
+
+    onJune(20);
+    await approved.alice.as.mutation(api.loans.markReturned, { loanId: approved.loanId });
+    expect(who(await seenBy(approved))).toEqual({});
+
+    const declined = await pendingLoan();
+    await declined.alice.as.mutation(api.loans.decline, { loanId: declined.loanId });
+    expect(who(await seenBy(declined))).toEqual({});
+  });
+
+  test("a loan cancelled before this was recorded simply says nothing", async () => {
+    const world = await pendingLoan();
+    await world.bob.as.mutation(api.loans.cancel, { loanId: world.loanId });
+    // An older row: cancelled, with no record of by whom.
+    await world.t.run((ctx) =>
+      ctx.db.patch("loans", world.loanId, { cancelledBy: undefined }),
+    );
+
+    const views = await seenBy(world);
+
+    expect(views.borrower.status).toBe("cancelled");
+    for (const view of [views.borrower, views.owner, views.admin]) {
+      expect(view).not.toHaveProperty("cancelledBy");
+    }
+  });
+
+  test("an uninvolved neighbor still sees no loan at all", async () => {
+    const world = await pendingLoan();
+    await world.bob.as.mutation(api.loans.cancel, { loanId: world.loanId });
+
+    expect(await world.carol.as.query(api.loans.myRequests, {})).toEqual([]);
+    expect(await world.carol.as.query(api.loans.incoming, {})).toEqual([]);
+    await expectCode(world.carol.as.query(api.loans.listAll, {}), "FORBIDDEN");
+  });
+});

@@ -7,6 +7,7 @@ import type { QueryCtx } from "./_generated/server";
 import {
   automationEventTypeValidator,
   automationStatusValidator,
+  loanActorValidator,
 } from "./schema";
 
 export const dayRangeValidator = v.object({
@@ -130,6 +131,35 @@ export async function toolsById(
  */
 export function displayName(user: Doc<"users"> | undefined): string {
   return user?.name ?? "Unknown neighbor";
+}
+
+// ---------------------------------------------------------------------------
+// Who cancelled a loan
+// ---------------------------------------------------------------------------
+
+/** The field the three loan lists return for a cancelled loan. */
+export const cancelledByField = { cancelledBy: v.optional(loanActorValidator) };
+
+/**
+ * Who cancelled this loan, as the lists show it: "borrower", "owner" or
+ * "admin", and only on a loan that is cancelled.
+ *
+ * It is a role, not a person. The borrower and the owner are already named
+ * on the card of everyone who can see the loan, so "the owner cancelled"
+ * tells nobody anything new about who is involved. "admin" stays just that:
+ * a neighbor whose request was cancelled when a listing was removed has no
+ * need to know which admin did it, and no query here would tell them.
+ *
+ * The value was written by transitionLoan from who was calling; it is never
+ * taken from an argument (cancelledBy.test.ts). A loan cancelled before this
+ * was recorded has none, and then the field is simply absent.
+ */
+export function cancelledByOf(
+  loan: Doc<"loans">,
+): { cancelledBy?: Doc<"loans">["cancelledBy"] } {
+  return loan.status === "cancelled" && loan.cancelledBy !== undefined
+    ? { cancelledBy: loan.cancelledBy }
+    : {};
 }
 
 // ---------------------------------------------------------------------------

@@ -10,6 +10,7 @@ import { ConfirmDialog } from "@/components/ui/Dialog";
 import { EmptyState, LoadingRows, PageHeading } from "@/components/ui/States";
 import { describeAll } from "@/lib/automationLabels";
 import { formatDay, formatRange } from "@/lib/days";
+import { cancelledNote } from "@/lib/loanLabels";
 import { useAsyncAction } from "@/lib/useAsyncAction";
 import { useLatestToday, useToday } from "@/lib/useToday";
 import {
@@ -71,6 +72,11 @@ function noteFor(
 ): string | undefined {
   if (loan.status === "requested") {
     return `${loan.borrowerName} is waiting for your answer.`;
+  }
+  if (loan.status === "cancelled") {
+    return cancelledNote(loan.cancelledBy, "owner", {
+      borrower: loan.borrowerName,
+    });
   }
   if (isOverdue(loan, today)) {
     return `Due back on ${formatDay(loan.endDate)}. Nobody else can book this tool until you mark it returned.`;

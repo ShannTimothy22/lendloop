@@ -25,6 +25,8 @@ import { scheduleLoanNotification } from "./notifications";
 import { loanStatusValidator } from "./schema";
 import {
   activityByLoan,
+  cancelledByField,
+  cancelledByOf,
   activityValidator,
   displayName,
   toolsById,
@@ -321,6 +323,8 @@ export const myRequests = userQuery({
       startDate: v.string(),
       endDate: v.string(),
       status: loanStatusValidator,
+      // Only on a cancelled loan: who cancelled it, as a role.
+      ...cancelledByField,
       // What the automation sent the caller about this loan.
       activity: v.array(activityValidator),
     }),
@@ -352,6 +356,7 @@ export const myRequests = userQuery({
       startDate: loan.startDate,
       endDate: loan.endDate,
       status: loan.status,
+      ...cancelledByOf(loan),
       activity: activity.get(loan._id) ?? [],
     }));
   },
@@ -368,6 +373,8 @@ export const incoming = userQuery({
       startDate: v.string(),
       endDate: v.string(),
       status: loanStatusValidator,
+      // Only on a cancelled loan: who cancelled it, as a role.
+      ...cancelledByField,
       // What the automation sent the caller, and whether overdue reminders
       // went out to the borrower.
       activity: v.array(activityValidator),
@@ -400,6 +407,7 @@ export const incoming = userQuery({
       startDate: loan.startDate,
       endDate: loan.endDate,
       status: loan.status,
+      ...cancelledByOf(loan),
       activity: activity.get(loan._id) ?? [],
     }));
   },
@@ -421,6 +429,8 @@ export const listAll = adminQuery({
       startDate: v.string(),
       endDate: v.string(),
       status: loanStatusValidator,
+      // Only on a cancelled loan: who cancelled it, as a role.
+      ...cancelledByField,
       // Everything the automation did for this loan, with reasons.
       activity: v.array(activityValidator),
     }),
@@ -448,6 +458,7 @@ export const listAll = adminQuery({
       startDate: loan.startDate,
       endDate: loan.endDate,
       status: loan.status,
+      ...cancelledByOf(loan),
       activity: activity.get(loan._id) ?? [],
     }));
   },

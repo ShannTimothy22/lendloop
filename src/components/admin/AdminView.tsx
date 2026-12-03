@@ -27,6 +27,7 @@ import {
   problemBadge,
   splitProblems,
 } from "@/lib/automationLabels";
+import { cancelledNote } from "@/lib/loanLabels";
 import { CATEGORY_LABELS } from "@/lib/toolLabels";
 import { useAsyncAction } from "@/lib/useAsyncAction";
 import { useToday } from "@/lib/useToday";
@@ -137,6 +138,11 @@ export function AdminLoans({
           endDate={loan.endDate}
           status={loan.status}
           today={today}
+          note={
+            loan.status === "cancelled"
+              ? cancelledNote(loan.cancelledBy, "admin", {})
+              : undefined
+          }
           activity={describeAll(loan.activity, { viewer: "admin", today })}
         />
       ))}

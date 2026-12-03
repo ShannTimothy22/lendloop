@@ -8,6 +8,9 @@ Built with Next.js 16 (App Router), Clerk, Convex and a self-hosted n8n, as a
 take-home assignment. This document covers setup, how it is built, the
 security decisions with the tests that back them, and what is not done.
 
+Built with Claude Code as a pair programmer. I directed the design, made the
+product decisions, and tested every flow by hand.
+
 **Contents:** [Features](#1-features) · [Quick start](#2-quick-start) ·
 [Environment variables](#3-environment-variables) ·
 [Architecture](#4-architecture) · [Security decisions](#5-security-decisions) ·

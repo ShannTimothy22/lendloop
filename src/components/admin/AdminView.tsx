@@ -2,8 +2,9 @@
 
 import { useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { api } from "../../../convex/_generated/api";
+import { LIST_LIMIT, OPEN_PROBLEMS_LIMIT } from "../../../convex/limits";
 import type { BoardTool } from "@/components/browse/ToolCard";
 import {
   useCurrentUser,
@@ -21,6 +22,15 @@ import {
   cardClass,
   mutedClass,
 } from "@/components/ui/States";
+import {
+  ADMIN_TABS,
+  PREVIEW_ROWS,
+  countLabel,
+  isCapped,
+  nextTab,
+  previewRows,
+  type AdminTabId,
+} from "@/lib/adminLists";
 import {
   describeAll,
   describeProblem,
@@ -83,34 +93,169 @@ function AdminPanels() {
       <PageHeading title="Admin">
         Oversee the board. You see names here, never anyone&apos;s email.
       </PageHeading>
-      <AdminSection title="All loans">
-        <AdminLoans loans={loans} today={today} />
-      </AdminSection>
-      <AdminSection title="Automation">
-        <AutomationProblems problems={problems} today={today} />
-      </AdminSection>
-      <AdminSection title="Listings">
-        <AdminListings tools={tools} />
-      </AdminSection>
-      <AdminSection title="People">
-        <AdminPeople people={people} />
-      </AdminSection>
+      <AdminTabs
+        loans={loans}
+        tools={tools}
+        people={people}
+        problems={problems}
+        today={today}
+      />
     </>
   );
 }
 
-function AdminSection({
-  title,
+const tabId = (id: AdminTabId) => `admin-tab-${id}`;
+const PANEL_ID = "admin-panel";
+
+/**
+ * The four parts of the admin page, one at a time.
+ *
+ * They used to be stacked on one page, which put the automation list (the
+ * part that answers "is anything wrong?") below every loan. Now Automation
+ * is the tab the page opens on, and its tab shows a red count whenever
+ * something needs attention, so that is visible from any tab.
+ *
+ * All four queries stay subscribed whichever tab is open: the counts on the
+ * tabs come from them, and switching tabs is instant.
+ *
+ * Standard tab behaviour for the keyboard: one tab stop for the row, arrow
+ * keys (and Home / End) move between tabs.
+ */
+export function AdminTabs({
+  loans,
+  tools,
+  people,
+  problems,
+  today,
+  initialTab = "automation",
+}: {
+  loans: AdminLoan[] | undefined;
+  tools: BoardTool[] | undefined;
+  people: AdminPerson[] | undefined;
+  problems: AutomationProblem[] | undefined;
+  today: string | null;
+  initialTab?: AdminTabId;
+}) {
+  const [tab, setTab] = useState<AdminTabId>(initialTab);
+
+  const open =
+    problems === undefined ? 0 : splitProblems(problems).attention.length;
+  const listCount = (rows: unknown[] | undefined) =>
+    rows === undefined ? undefined : countLabel(rows.length, LIST_LIMIT);
+  // undefined: nothing to show yet (still loading, or nothing open).
+  const counts: Record<AdminTabId, string | undefined> = {
+    automation: open === 0 ? undefined : countLabel(open, OPEN_PROBLEMS_LIMIT),
+    loans: listCount(loans),
+    listings: listCount(tools),
+    people: listCount(people),
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Scrolls sideways on narrow screens instead of wrapping. */}
+      <div
+        role="tablist"
+        aria-label="Admin sections"
+        className="-mx-4 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:px-0"
+        onKeyDown={(event) => {
+          const next = nextTab(tab, event.key);
+          if (next !== null) {
+            event.preventDefault();
+            setTab(next);
+            document.getElementById(tabId(next))?.focus();
+          }
+        }}
+      >
+        {ADMIN_TABS.map(({ id, label }) => {
+          const selected = id === tab;
+          const count = counts[id];
+          return (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              id={tabId(id)}
+              aria-selected={selected}
+              aria-controls={PANEL_ID}
+              tabIndex={selected ? 0 : -1}
+              onClick={() => setTab(id)}
+              className={`inline-flex min-h-9 shrink-0 items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 ${
+                selected
+                  ? "border-emerald-600 bg-emerald-600 text-white"
+                  : "border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+              }`}
+            >
+              {label}
+              {count !== undefined &&
+                (id === "automation" ? (
+                  <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 text-xs leading-5 font-semibold text-white">
+                    {count}
+                    <span className="sr-only"> need attention</span>
+                  </span>
+                ) : (
+                  <span className="text-xs tabular-nums opacity-70">{count}</span>
+                ))}
+            </button>
+          );
+        })}
+      </div>
+
+      <div
+        role="tabpanel"
+        id={PANEL_ID}
+        aria-labelledby={tabId(tab)}
+        tabIndex={0}
+        className="rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-600"
+      >
+        {tab === "automation" && (
+          <AutomationProblems problems={problems} today={today} />
+        )}
+        {tab === "loans" && <AdminLoans loans={loans} today={today} />}
+        {tab === "listings" && <AdminListings tools={tools} />}
+        {tab === "people" && <AdminPeople people={people} />}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A list that starts with its first rows and a "Show all" button, so a long
+ * list does not turn the tab into pages of scrolling.
+ *
+ * The server sends at most LIST_LIMIT rows and there is no pagination. When
+ * a list is that long, it says so here: the rows below may not be everything.
+ */
+function PreviewList<Row>({
+  rows,
+  noun,
   children,
 }: {
-  title: string;
-  children: React.ReactNode;
+  rows: Row[];
+  /** What the rows are, in the plural: "loans". */
+  noun: string;
+  children: (row: Row) => ReactNode;
 }) {
+  const [showAll, setShowAll] = useState(false);
+  const { shown, hidden } = previewRows(rows, showAll);
+  // The button stays after "Show all", to fold the list again.
+  const canToggle = hidden > 0 || (showAll && rows.length > PREVIEW_ROWS + 1);
   return (
-    <section className="space-y-3">
-      <h3 className="text-lg font-semibold">{title}</h3>
-      {children}
-    </section>
+    <div className="space-y-3">
+      <ul className="space-y-3">{shown.map((row) => children(row))}</ul>
+      {canToggle && (
+        <div className="flex justify-center">
+          <Button aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>
+            {showAll ? "Show fewer" : `Show all ${rows.length} ${noun}`}
+          </Button>
+        </div>
+      )}
+      {isCapped(rows.length, LIST_LIMIT) && (
+        <p className={mutedClass}>
+          These are the newest {LIST_LIMIT} {noun}. Older ones are not listed on
+          this page.
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -128,8 +273,10 @@ export function AdminLoans({
     return <EmptyState title="No loans yet" />;
   }
   return (
-    <ul className="space-y-3">
-      {byUrgency(loans, today).map((loan) => (
+    // Most urgent first (overdue, then waiting, then the rest), so the rows
+    // shown before "Show all" are the ones that matter.
+    <PreviewList rows={byUrgency(loans, today)} noun="loans">
+      {(loan) => (
         <LoanCard
           key={loan._id}
           toolName={loan.toolName}
@@ -145,16 +292,10 @@ export function AdminLoans({
           }
           activity={describeAll(loan.activity, { viewer: "admin", today })}
         />
-      ))}
-    </ul>
+      )}
+    </PreviewList>
   );
 }
-
-/**
- * The most the server lists under "needs attention" (OPEN_LIST_LIMIT in
- * convex/automationEvents.ts). At that many, the count is shown as "20+".
- */
-const OPEN_LIST_LIMIT = 20;
 
 /**
  * Notifications, reminders and n8n runs that did not go to plan. This is
@@ -185,11 +326,7 @@ export function AutomationProblems({
         <h4 className="flex flex-wrap items-center gap-2 text-sm font-semibold">
           Needs attention
           <Badge tone={open > 0 ? "red" : "green"}>
-            {open === 0
-              ? "All clear"
-              : open >= OPEN_LIST_LIMIT
-                ? `${OPEN_LIST_LIMIT}+`
-                : open}
+            {open === 0 ? "All clear" : countLabel(open, OPEN_PROBLEMS_LIMIT)}
           </Badge>
         </h4>
         {open === 0 ? (
@@ -256,11 +393,9 @@ export function AdminListings({ tools }: { tools: BoardTool[] | undefined }) {
     return <EmptyState title="No listings yet" />;
   }
   return (
-    <ul className="space-y-3">
-      {tools.map((tool) => (
-        <AdminListingRow key={tool._id} tool={tool} />
-      ))}
-    </ul>
+    <PreviewList rows={tools} noun="listings">
+      {(tool) => <AdminListingRow key={tool._id} tool={tool} />}
+    </PreviewList>
   );
 }
 
@@ -320,11 +455,9 @@ export function AdminPeople({
     return <EmptyState title="Nobody has signed up yet" />;
   }
   return (
-    <ul className="space-y-3">
-      {people.map((person) => (
-        <AdminPersonRow key={person._id} person={person} />
-      ))}
-    </ul>
+    <PreviewList rows={people} noun="people">
+      {(person) => <AdminPersonRow key={person._id} person={person} />}
+    </PreviewList>
   );
 }
 

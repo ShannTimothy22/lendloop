@@ -188,7 +188,7 @@ Use two browsers (or one normal and one private window), signed in as A and B.
    "Returned"; the tool is available again.
 5. Try the refusals: B cannot approve their own request, cannot request the
    same days twice, and has no Admin page. As an admin, mark A a Trusted
-   Lender or remove a listing.
+   Lender (Admin → People) or remove a listing (Admin → Listings).
 6. **Overdue reminder:** approve another request, then in the Convex
    dashboard (Data → `loans`) set its `startDate` and `endDate` at least two
    days in the past, and run `npm run n8n:remind`. B gets "please return", and
@@ -459,7 +459,10 @@ loan.
 **Admin → Automation** separates the two questions an admin has. "Needs
 attention" (with a count, or "All clear") is what failed and has not been
 delivered since. "History" is what settled: delivered on a later attempt, or
-not sent for a reason only the user can fix.
+not sent for a reason only the user can fix. The Admin page has four tabs
+(Automation, Loans, Listings, People) and opens on Automation; that tab
+carries a red count whenever something needs attention, so it is visible from
+the other three.
 
 What happens when something is down:
 
@@ -475,7 +478,7 @@ What happens when something is down:
 ## 8. Testing
 
 ```bash
-npm test                         # all suites (619 tests in 28 files at the time of writing)
+npm test                         # all suites (630 tests in 29 files at the time of writing)
 npm test -- convex/hmac.test.ts  # one file
 npm run lint                     # includes the import rule from section 5
 npx next typegen                 # once on a fresh clone: generates Next's route types
@@ -517,7 +520,8 @@ were checked by hand), and the Clerk and Convex dashboards.
 
 **Scale and abuse**
 - Lists are capped (200 tools, loans or users; 100 on the public page) with
-  no pagination.
+  no pagination or search. The Admin page says when a list has reached the
+  cap, but an admin cannot reach rows older than the newest 200 from it.
 - There is no rate limiting on any function.
 - Length limits count UTF-16 units, and the "name must contain something
   visible" check does not catch every blank-looking character. An admin

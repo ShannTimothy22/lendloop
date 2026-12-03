@@ -4,7 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 // restricted builders (see convex/functions.ts).
 import { internalMutation, type MutationCtx } from "./_generated/server";
 import { adminQuery, fail } from "./functions";
-import { OPEN_PROBLEMS_LIMIT } from "./limits";
+import { AUTOMATION_LOG_LIMIT, OPEN_PROBLEMS_LIMIT } from "./limits";
 import { notificationKey, type NotificationType } from "./notifications";
 import {
   automationEventTypeValidator,
@@ -107,13 +107,18 @@ export const record = internalMutation({
   },
 });
 
-/** How many events the admin list looks back over, and how many it shows. */
-const PROBLEM_SCAN_LIMIT = 300;
-const HISTORY_LIST_LIMIT = 10;
+/**
+ * How many of the newest events the admin list looks back over. More than it
+ * returns (AUTOMATION_LOG_LIMIT), so that an open problem a little further
+ * back is still found.
+ */
+const EVENT_SCAN_LIMIT = 300;
 
 /**
  * Where a listed event stands:
  *
+ *   sent                it went out at the first attempt. Nothing to see,
+ *                       except that it happened.
  *   needs_attention     it did not go out and still has not: a failure that
  *                       was never followed by a delivery, or a message
  *                       skipped because notifications are not set up (only
@@ -124,20 +129,27 @@ const HISTORY_LIST_LIMIT = 10;
  *                       user is told on their loan; there is nothing here for
  *                       an admin to repair.
  */
-const problemStateValidator = v.union(
+const eventStateValidator = v.union(
+  v.literal("sent"),
   v.literal("needs_attention"),
   v.literal("delivered_on_retry"),
   v.literal("nothing_to_do"),
 );
-type ProblemState = "needs_attention" | "delivered_on_retry" | "nothing_to_do";
+type EventState = "sent" | "needs_attention" | "delivered_on_retry" | "nothing_to_do";
 
 /**
- * What did not work, for admins: failed and skipped events, failed n8n runs,
- * and messages that only went out on a retry. Admin only (adminQuery checks
+ * The automation log, for admins: every recent notification, reminder and
+ * failed n8n run, each with where it stands. Admin only (adminQuery checks
  * the caller's role in the database before this runs).
  *
- * Open problems come first and have their own allowance, so history can never
- * push one off the list; then the settled ones. Each group is newest first.
+ * Open problems come first and have their own allowance, so newer rows can
+ * never push one off the list; then everything else. Each group is newest
+ * first, and the whole list is capped. Filtering, searching and paging happen
+ * in the browser, over these rows; they decide what is drawn, not what an
+ * admin may see.
+ *
+ * This shows an admin nothing new: the same events are already on the loan
+ * cards of loans.listAll, with the same reasons.
  *
  * Whether a failed n8n run is settled is not stored on its row. It is worked
  * out here, every time, from the notification the run was handling: if that
@@ -148,14 +160,14 @@ type ProblemState = "needs_attention" | "delivered_on_retry" | "nothing_to_do";
  * whom: no names, no emails, no ids of people or loans, no keys. An admin who
  * needs the people can find the loan in the loans list.
  */
-export const recentProblems = adminQuery({
+export const recentEvents = adminQuery({
   args: {},
   returns: v.array(
     v.object({
       _id: v.id("automationEvents"),
       type: automationEventTypeValidator,
       status: automationStatusValidator,
-      state: problemStateValidator,
+      state: eventStateValidator,
       reason: v.optional(v.string()),
       detail: v.optional(v.string()),
       at: v.number(),
@@ -173,7 +185,7 @@ export const recentProblems = adminQuery({
     const recent = await ctx.db
       .query("automationEvents")
       .order("desc")
-      .take(PROBLEM_SCAN_LIMIT);
+      .take(EVENT_SCAN_LIMIT);
 
     /** Was the notification under this key delivered? Each key is read once. */
     const deliveredByKey = new Map<string, Promise<boolean>>();
@@ -192,10 +204,9 @@ export const recentProblems = adminQuery({
 
     const stateOf = async (
       event: Doc<"automationEvents">,
-    ): Promise<ProblemState | null> => {
+    ): Promise<EventState> => {
       if (event.status === "sent") {
-        // A clean first-time send is not listed at all.
-        return event.deliveredOnRetry === true ? "delivered_on_retry" : null;
+        return event.deliveredOnRetry === true ? "delivered_on_retry" : "sent";
       }
       if (event.status === "skipped") {
         return event.reason === "NOT_CONFIGURED"
@@ -216,27 +227,40 @@ export const recentProblems = adminQuery({
       await Promise.all(
         recent.map(async (event) => ({ event, state: await stateOf(event) })),
       )
-    )
-      .filter(
-        (entry): entry is { event: Doc<"automationEvents">; state: ProblemState } =>
-          entry.state !== null,
-      )
-      .sort((a, b) => b.event.updatedAt - a.event.updatedAt);
+    ).sort((a, b) => b.event.updatedAt - a.event.updatedAt);
 
     const open = listed
       .filter((entry) => entry.state === "needs_attention")
       .slice(0, OPEN_PROBLEMS_LIMIT);
-    const history = listed
+    const rest = listed
       .filter((entry) => entry.state !== "needs_attention")
-      .slice(0, HISTORY_LIST_LIMIT);
+      .slice(0, AUTOMATION_LOG_LIMIT - open.length);
+
+    // Many events belong to the same loan; each loan and tool is read once.
+    const loans = new Map<Id<"loans">, Promise<Doc<"loans"> | null>>();
+    const loanOf = (id: Id<"loans">) => {
+      let loan = loans.get(id);
+      if (loan === undefined) {
+        loan = ctx.db.get("loans", id);
+        loans.set(id, loan);
+      }
+      return loan;
+    };
+    const tools = new Map<Id<"tools">, Promise<Doc<"tools"> | null>>();
+    const toolOf = (id: Id<"tools">) => {
+      let tool = tools.get(id);
+      if (tool === undefined) {
+        tool = ctx.db.get("tools", id);
+        tools.set(id, tool);
+      }
+      return tool;
+    };
 
     return await Promise.all(
-      [...open, ...history].map(async ({ event, state }) => {
+      [...open, ...rest].map(async ({ event, state }) => {
         const loan =
-          event.loanId === undefined
-            ? null
-            : await ctx.db.get("loans", event.loanId);
-        const tool = loan === null ? null : await ctx.db.get("tools", loan.toolId);
+          event.loanId === undefined ? null : await loanOf(event.loanId);
+        const tool = loan === null ? null : await toolOf(loan.toolId);
         return {
           _id: event._id,
           type: event.type,

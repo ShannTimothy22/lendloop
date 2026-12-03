@@ -20,3 +20,6 @@ export const LIST_LIMIT = 200;
 
 /** The most open problems the admin's automation list returns. */
 export const OPEN_PROBLEMS_LIMIT = 20;
+
+/** The most rows that list returns in all, open problems included. */
+export const AUTOMATION_LOG_LIMIT = 200;

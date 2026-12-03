@@ -273,7 +273,7 @@ describe("what is withheld", () => {
   });
 });
 
-describe("automationEvents.recentProblems: what went wrong, for admins", () => {
+describe("automationEvents.recentEvents: the automation log, for admins", () => {
   async function withProblems() {
     const world = await approvedLoan();
     const { t, loanId } = world;
@@ -289,16 +289,19 @@ describe("automationEvents.recentProblems: what went wrong, for admins", () => {
     return world;
   }
 
-  test("lists failed and skipped events, newest first, and not the ones that worked", async () => {
+  test("lists what did not work first, newest first, then what was sent", async () => {
     const { dana } = await withProblems();
 
-    const problems = await dana.as.query(api.automationEvents.recentProblems, {});
+    const problems = await dana.as.query(api.automationEvents.recentEvents, {});
 
     expect(
       problems.map((problem) => [problem.type, problem.status, problem.reason]),
     ).toEqual([
       ["workflow_error", "failed", "WORKFLOW_ERROR"],
       ["overdue_reminder", "failed", "EMAIL_SEND_FAILED"],
+      // The two emails of the loan itself, which simply worked.
+      ["request_approved", "sent", undefined],
+      ["request_created", "sent", undefined],
     ]);
   });
 
@@ -306,7 +309,7 @@ describe("automationEvents.recentProblems: what went wrong, for admins", () => {
     const { dana } = await withProblems();
 
     const [run, reminder] = await dana.as.query(
-      api.automationEvents.recentProblems,
+      api.automationEvents.recentEvents,
       {},
     );
 
@@ -334,7 +337,7 @@ describe("automationEvents.recentProblems: what went wrong, for admins", () => {
     const { dana, loanId } = await withProblems();
 
     const wire = JSON.stringify(
-      await dana.as.query(api.automationEvents.recentProblems, {}),
+      await dana.as.query(api.automationEvents.recentEvents, {}),
     );
 
     expect(wire).not.toMatch(/@|Alice|Bob|idempotencyKey|reminder:/);
@@ -346,12 +349,12 @@ describe("automationEvents.recentProblems: what went wrong, for admins", () => {
 
     for (const person of [alice, bob]) {
       await expectCode(
-        person.as.query(api.automationEvents.recentProblems, {}),
+        person.as.query(api.automationEvents.recentEvents, {}),
         "FORBIDDEN",
       );
     }
     await expectCode(
-      t.query(api.automationEvents.recentProblems, {}),
+      t.query(api.automationEvents.recentEvents, {}),
       "UNAUTHENTICATED",
     );
   });

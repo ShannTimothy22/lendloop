@@ -58,7 +58,7 @@ const ownerSees = async (who: Person) =>
 const adminSees = async (who: Person) =>
   (await who.as.query(api.loans.listAll, {}))[0].activity;
 const problemsFor = (who: Person) =>
-  who.as.query(api.automationEvents.recentProblems, {});
+  who.as.query(api.automationEvents.recentEvents, {});
 
 /** Bob asked for Alice's drill (June 16-17); the "new request" email is out. */
 async function requested() {
@@ -358,7 +358,7 @@ describe("a failed n8n run that names its event is linked to that loan", () => {
 
 // ---------------------------------------------------------------------------
 
-describe("recentProblems: what needs attention comes first, the rest is history", () => {
+describe("recentEvents: what needs attention comes first, the rest is history", () => {
   /**
    * One of everything, each at its own time:
    *
@@ -422,16 +422,32 @@ describe("recentProblems: what needs attention comes first, the rest is history"
       ["request_declined", "skipped", "nothing_to_do"], // June 20, 10:00
       ["workflow_error", "failed", "delivered_on_retry"], // June 15
       ["request_approved", "sent", "delivered_on_retry"], // June 15
+      ["request_created", "sent", "sent"], // June 15, the first event of all
     ]);
   });
 
-  test("a message delivered first time is in neither group", async () => {
+  test("an email that simply worked is listed too, as sent, and never as a problem", async () => {
     const { dana } = await oneOfEverything();
 
-    const types = (await problemsFor(dana)).map((problem) => problem.type);
+    const rows = await problemsFor(dana);
+    const created = rows.filter((row) => row.type === "request_created");
 
-    // The "new request" email to Alice simply worked.
-    expect(types).not.toContain("request_created");
+    // The "new request" email to Alice went out first time.
+    expect(created).toMatchObject([{ status: "sent", state: "sent" }]);
+    expect(created[0]).not.toHaveProperty("reason");
+    // It comes after everything that needs attention.
+    const lastOpen = rows.map((row) => row.state).lastIndexOf("needs_attention");
+    expect(rows.indexOf(created[0])).toBeGreaterThan(lastOpen);
+    // And it is the same handful of fields as any other row.
+    expect(Object.keys(created[0]).sort()).toEqual([
+      "_id",
+      "at",
+      "dates",
+      "state",
+      "status",
+      "toolName",
+      "type",
+    ]);
   });
 
   test("a failed run counts as settled exactly when its notification was delivered after all", async () => {
@@ -469,6 +485,7 @@ describe("recentProblems: what needs attention comes first, the rest is history"
     expect(states).toEqual([
       ["workflow_error", "delivered_on_retry"],
       ["request_approved", "delivered_on_retry"],
+      ["request_created", "sent"],
     ]);
   });
 
@@ -522,34 +539,60 @@ describe("recentProblems: what needs attention comes first, the rest is history"
     expect(wire).not.toContain(loanId);
   });
 
-  test("open problems are never pushed out by history: up to 20 open, then up to 10 of history", async () => {
+  /** Writes one reminder record under its own key. */
+  const writeReminder = (
+    t: T,
+    loanId: Id<"loans">,
+    index: number,
+    status: "failed" | "sent",
+  ) =>
+    t.mutation(internal.automationEvents.record, {
+      loanId,
+      type: "overdue_reminder",
+      idempotencyKey: `reminder:${loanId}:day-${index}`,
+      recipient: "borrower",
+      status,
+      reason: status === "failed" ? "EMAIL_SEND_FAILED" : undefined,
+      attempt: 1,
+    });
+
+  test("open problems are never pushed out by newer rows: up to 20 of them, first", async () => {
     const { t, dana, loanId } = await requested();
-    const write = (index: number, status: "failed" | "sent") =>
-      t.mutation(internal.automationEvents.record, {
-        loanId,
-        type: "overdue_reminder",
-        idempotencyKey: `reminder:${loanId}:day-${index}`,
-        recipient: "borrower",
-        status,
-        reason: status === "failed" ? "EMAIL_SEND_FAILED" : undefined,
-        attempt: 1,
-      });
-    // 12 that recovered, then 23 runs that are still open. The open ones are
-    // the OLDER rows here.
+    // 23 runs that stay open, then 12 newer reminders that recovered. The
+    // open ones are the OLDER rows here.
     for (let index = 0; index < 23; index++) {
       await failedRun(t, String(100 + index));
     }
     vi.setSystemTime(FIXED_NOW + 60 * 60_000);
     for (let index = 0; index < 12; index++) {
-      await write(index, "failed");
-      await write(index, "sent");
+      await writeReminder(t, loanId, index, "failed");
+      await writeReminder(t, loanId, index, "sent");
     }
 
     const states = (await problemsFor(dana)).map((problem) => problem.state);
 
-    expect(states.filter((state) => state === "needs_attention")).toHaveLength(20);
-    expect(states.filter((state) => state === "delivered_on_retry")).toHaveLength(10);
     expect(states.slice(0, 20)).toEqual(Array(20).fill("needs_attention"));
+    expect(states.filter((state) => state === "needs_attention")).toHaveLength(20);
+    // Everything else is there too: the 12 recoveries and the one first-time send.
+    expect(states.filter((state) => state === "delivered_on_retry")).toHaveLength(12);
+    expect(states.filter((state) => state === "sent")).toHaveLength(1);
+  });
+
+  test("the list is capped at 200 rows in all, open ones included and first", async () => {
+    const { t, dana, loanId } = await requested();
+    for (let index = 0; index < 5; index++) {
+      await failedRun(t, String(100 + index));
+    }
+    vi.setSystemTime(FIXED_NOW + 60 * 60_000);
+    for (let index = 0; index < 230; index++) {
+      await writeReminder(t, loanId, index, "sent");
+    }
+
+    const states = (await problemsFor(dana)).map((problem) => problem.state);
+
+    expect(states).toHaveLength(200);
+    expect(states.slice(0, 5)).toEqual(Array(5).fill("needs_attention"));
+    expect(states.slice(5)).toEqual(Array(195).fill("sent"));
   });
 
   test("is still admin only", async () => {
@@ -559,7 +602,7 @@ describe("recentProblems: what needs attention comes first, the rest is history"
       await expectCode(problemsFor(person), "FORBIDDEN");
     }
     await expectCode(
-      t.query(api.automationEvents.recentProblems, {}),
+      t.query(api.automationEvents.recentEvents, {}),
       "UNAUTHENTICATED",
     );
   });

@@ -1,10 +1,13 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   describeActivity,
   describeProblem,
+  problemBadge,
   reasonLabel,
+  splitProblems,
   whenLabel,
   type ActivityItem,
+  type ProblemItem,
 } from "./automationLabels";
 
 const TODAY = "2026-06-22";
@@ -84,6 +87,31 @@ describe("describeActivity", () => {
     ).toBe("New-request email could not be sent today: n8n answered with HTTP 503");
   });
 
+  test("a message that failed first and then went out says so, in each viewer's words", () => {
+    const approval = { ...item("request_approved", "sent"), deliveredOnRetry: true };
+    const reminder = { ...item("overdue_reminder", "sent", 1), deliveredOnRetry: true };
+
+    expect(describeActivity(approval, { viewer: "borrower", today: TODAY })).toEqual({
+      text: "Approval email delivered to you on retry today",
+      tone: "muted",
+    });
+    expect(
+      describeActivity(reminder, { viewer: "owner", today: TODAY, otherName: "Bob" }).text,
+    ).toBe("Overdue reminder delivered to Bob on retry yesterday");
+    expect(describeActivity(approval, { viewer: "admin", today: TODAY }).text).toBe(
+      "Approval email delivered on retry today",
+    );
+  });
+
+  test("the mark only changes a line that says sent", () => {
+    // The server never sends this combination; if it did, the failure wins.
+    const odd = { ...item("request_approved", "failed"), deliveredOnRetry: true };
+
+    expect(describeActivity(odd, { viewer: "admin", today: TODAY }).text).toBe(
+      "Approval email could not be sent today",
+    );
+  });
+
   test.each([
     ["request_created", "New-request email"],
     ["request_approved", "Approval email"],
@@ -106,34 +134,170 @@ describe("reasonLabel", () => {
   });
 });
 
-describe("describeProblem", () => {
-  test("a failed n8n run says where to look", () => {
-    expect(
-      describeProblem(
-        {
-          ...item("workflow_error", "failed", 1, "WORKFLOW_ERROR"),
-          detail: "LendLoop 1: Request notification · Send email · execution 41",
-          toolName: null,
-        },
-        TODAY,
-      ),
-    ).toBe(
-      "n8n run failed yesterday: LendLoop 1: Request notification · Send email · execution 41",
-    );
+describe("the admin's problem list", () => {
+  // Dates are printed without the year when it is the current one.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 5, 22, 12));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
-  test("a loan event names the tool", () => {
-    expect(
-      describeProblem(
-        { ...item("overdue_reminder", "failed", 0, "EMAIL_SEND_FAILED"), toolName: "Drill" },
-        TODAY,
-      ),
-    ).toBe("Overdue reminder could not be sent today: the email could not be sent · Drill");
-    expect(
-      describeProblem(
-        { ...item("request_created", "skipped", 0, "NOT_CONFIGURED"), toolName: null },
-        TODAY,
-      ),
-    ).toBe("New-request email skipped today: notifications are not set up");
+  const DRILL = {
+    toolName: "Drill",
+    dates: { startDate: "2026-06-16", endDate: "2026-06-17" },
+  };
+  const NO_LOAN = { toolName: null, dates: null };
+  const RUN = "LendLoop 1: Request notification · Email could not be sent · execution 41";
+
+  const problem = (
+    type: ActivityItem["type"],
+    status: ActivityItem["status"],
+    state: ProblemItem["state"],
+    extra: Partial<ProblemItem> = {},
+  ): ProblemItem => ({
+    ...item(type, status, 0, extra.reason),
+    ...NO_LOAN,
+    state,
+    ...extra,
+  });
+
+  describe("describeProblem", () => {
+    test("a failed n8n run says where to look", () => {
+      expect(
+        describeProblem(
+          {
+            ...problem("workflow_error", "failed", "needs_attention", {
+              reason: "WORKFLOW_ERROR",
+              detail: "LendLoop 2: Overdue reminders · Fetch overdue loans · execution 50",
+            }),
+            at: at(1),
+          },
+          TODAY,
+        ),
+      ).toBe(
+        "n8n run failed yesterday: LendLoop 2: Overdue reminders · Fetch overdue loans · execution 50",
+      );
+    });
+
+    test("a failed run that belongs to a loan names it: the tool and the dates", () => {
+      expect(
+        describeProblem(
+          problem("workflow_error", "failed", "needs_attention", { detail: RUN, ...DRILL }),
+          TODAY,
+        ),
+      ).toBe(`n8n run failed today: ${RUN} · Drill, Jun 16 – Jun 17`);
+    });
+
+    test("a loan event names its loan the same way", () => {
+      expect(
+        describeProblem(
+          problem("overdue_reminder", "failed", "needs_attention", {
+            reason: "EMAIL_SEND_FAILED",
+            ...DRILL,
+          }),
+          TODAY,
+        ),
+      ).toBe(
+        "Overdue reminder could not be sent today: the email could not be sent · Drill, Jun 16 – Jun 17",
+      );
+      expect(
+        describeProblem(
+          problem("request_created", "skipped", "needs_attention", { reason: "NOT_CONFIGURED" }),
+          TODAY,
+        ),
+      ).toBe("New-request email skipped today: notifications are not set up");
+    });
+
+    test("a loan whose listing was removed is still identified by its dates", () => {
+      expect(
+        describeProblem(
+          problem("request_cancelled", "failed", "needs_attention", {
+            reason: "HTTP_500",
+            toolName: null,
+            dates: { startDate: "2026-06-16", endDate: "2026-06-16" },
+          }),
+          TODAY,
+        ),
+      ).toBe(
+        "Cancellation email could not be sent today: n8n answered with HTTP 500 · a removed listing, Jun 16",
+      );
+    });
+
+    test("a message delivered on a retry reads as delivered, not as sent or failed", () => {
+      expect(
+        describeProblem(
+          problem("request_approved", "sent", "delivered_on_retry", DRILL),
+          TODAY,
+        ),
+      ).toBe("Approval email delivered on retry today · Drill, Jun 16 – Jun 17");
+    });
+
+    test("a failed run whose email got through afterwards says both", () => {
+      expect(
+        describeProblem(
+          problem("workflow_error", "failed", "delivered_on_retry", { detail: RUN, ...DRILL }),
+          TODAY,
+        ),
+      ).toBe(
+        `n8n run failed today, the email was delivered on a retry: ${RUN} · Drill, Jun 16 – Jun 17`,
+      );
+    });
+  });
+
+  describe("problemBadge", () => {
+    test("one badge per state", () => {
+      expect(problemBadge(problem("request_approved", "failed", "needs_attention"))).toEqual({
+        label: "Failed",
+        tone: "red",
+      });
+      expect(problemBadge(problem("workflow_error", "failed", "needs_attention"))).toEqual({
+        label: "Failed",
+        tone: "red",
+      });
+      expect(problemBadge(problem("loan_returned", "skipped", "needs_attention"))).toEqual({
+        label: "Skipped",
+        tone: "amber",
+      });
+      expect(problemBadge(problem("request_declined", "skipped", "nothing_to_do"))).toEqual({
+        label: "Skipped",
+        tone: "gray",
+      });
+    });
+
+    test("anything delivered on a retry says so, including the failed run behind it", () => {
+      const delivered = { label: "Delivered on retry", tone: "green" };
+
+      expect(problemBadge(problem("request_approved", "sent", "delivered_on_retry"))).toEqual(
+        delivered,
+      );
+      expect(problemBadge(problem("workflow_error", "failed", "delivered_on_retry"))).toEqual(
+        delivered,
+      );
+    });
+  });
+
+  describe("splitProblems", () => {
+    test("needs attention on one side, everything else is history, order kept", () => {
+      const rows = [
+        problem("workflow_error", "failed", "needs_attention", { detail: "a" }),
+        problem("loan_returned", "skipped", "needs_attention"),
+        problem("request_declined", "skipped", "nothing_to_do"),
+        problem("request_approved", "sent", "delivered_on_retry"),
+      ];
+
+      const { attention, history } = splitProblems(rows);
+
+      expect(attention).toEqual([rows[0], rows[1]]);
+      expect(history).toEqual([rows[2], rows[3]]);
+    });
+
+    test("nothing open: the attention side is empty, which is the 'all clear'", () => {
+      const rows = [problem("request_approved", "sent", "delivered_on_retry")];
+
+      expect(splitProblems(rows).attention).toEqual([]);
+      expect(splitProblems([])).toEqual({ attention: [], history: [] });
+    });
   });
 });

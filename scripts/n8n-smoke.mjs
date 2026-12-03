@@ -210,6 +210,21 @@ expectStatus(
   (await convex(errors, "POST", signedHeaders(env.CONVEX_HTTP_SECRET, nowSeconds(), badReport), badReport))
     .status,
 );
+// A complete report whose event id is not a notification's id (here, a
+// reminder's key): refused as a whole, so again nothing is recorded.
+const wrongEvent = JSON.stringify({
+  workflowId: "smoketest",
+  workflowName: "Smoke test",
+  executionId: "1",
+  node: "Smoke test",
+  eventId: "reminder:smoke-test-not-a-loan:2026-01-01",
+});
+expectStatus(
+  "report a failed run naming something that is not a notification, correctly signed",
+  400,
+  (await convex(errors, "POST", signedHeaders(env.CONVEX_HTTP_SECRET, nowSeconds(), wrongEvent), wrongEvent))
+    .status,
+);
 
 if (results.includes(false)) {
   fail("Smoke test FAILED.");

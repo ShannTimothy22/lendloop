@@ -21,7 +21,12 @@ import {
   cardClass,
   mutedClass,
 } from "@/components/ui/States";
-import { describeAll, describeProblem } from "@/lib/automationLabels";
+import {
+  describeAll,
+  describeProblem,
+  problemBadge,
+  splitProblems,
+} from "@/lib/automationLabels";
 import { CATEGORY_LABELS } from "@/lib/toolLabels";
 import { useAsyncAction } from "@/lib/useAsyncAction";
 import { useToday } from "@/lib/useToday";
@@ -80,7 +85,7 @@ function AdminPanels() {
       <AdminSection title="All loans">
         <AdminLoans loans={loans} today={today} />
       </AdminSection>
-      <AdminSection title="Automation problems">
+      <AdminSection title="Automation">
         <AutomationProblems problems={problems} today={today} />
       </AdminSection>
       <AdminSection title="Listings">
@@ -140,9 +145,21 @@ export function AdminLoans({
 }
 
 /**
- * Notifications, reminders and n8n runs that failed or were skipped. This is
- * where "nothing fails silently" ends up: a failed run of a workflow belongs
- * to no loan, so without this list it would be visible only inside n8n.
+ * The most the server lists under "needs attention" (OPEN_LIST_LIMIT in
+ * convex/automationEvents.ts). At that many, the count is shown as "20+".
+ */
+const OPEN_LIST_LIMIT = 20;
+
+/**
+ * Notifications, reminders and n8n runs that did not go to plan. This is
+ * where "nothing fails silently" ends up: a failed run of a workflow would
+ * otherwise be visible only inside n8n.
+ *
+ * Two groups, so one look answers "is anything still wrong?". "Needs
+ * attention" is what failed and has not been delivered since; its heading
+ * always shows a count or "All clear". "History" is what settled: delivered
+ * on a later attempt, or skipped for a reason about a person's own account.
+ * Which group a row is in is decided by the server.
  */
 export function AutomationProblems({
   problems,
@@ -154,28 +171,73 @@ export function AutomationProblems({
   if (problems === undefined || today === null) {
     return <LoadingRows rows={2} />;
   }
-  if (problems.length === 0) {
-    return (
-      <EmptyState title="Nothing has failed or been skipped">
-        Every notification and reminder so far was sent.
-      </EmptyState>
-    );
-  }
+  const { attention, history } = splitProblems(problems);
+  const open = attention.length;
   return (
-    <ul className={`${cardClass} divide-y divide-zinc-200 text-sm dark:divide-zinc-800`}>
-      {problems.map((problem) => (
-        <li
-          key={problem._id}
-          className="flex flex-wrap items-start justify-between gap-2 py-2 first:pt-0 last:pb-0"
-        >
-          <span className="min-w-0 break-words">
-            {describeProblem(problem, today)}
-          </span>
-          <Badge tone={problem.status === "failed" ? "red" : "amber"}>
-            {problem.status === "failed" ? "Failed" : "Skipped"}
+    <div className="space-y-5">
+      <div className="space-y-2">
+        <h4 className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+          Needs attention
+          <Badge tone={open > 0 ? "red" : "green"}>
+            {open === 0
+              ? "All clear"
+              : open >= OPEN_LIST_LIMIT
+                ? `${OPEN_LIST_LIMIT}+`
+                : open}
           </Badge>
-        </li>
-      ))}
+        </h4>
+        {open === 0 ? (
+          <p className={mutedClass}>
+            Nothing is waiting to be fixed. Every notification and reminder
+            was either sent or is listed under history.
+          </p>
+        ) : (
+          <ProblemRows problems={attention} today={today} />
+        )}
+      </div>
+      {history.length > 0 && (
+        <div className="space-y-2">
+          <h4 className="text-sm font-semibold">History</h4>
+          <p className={mutedClass}>
+            No action needed: delivered on a later attempt, or not sent for a
+            reason only the person concerned can fix.
+          </p>
+          <ProblemRows problems={history} today={today} muted />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ProblemRows({
+  problems,
+  today,
+  muted = false,
+}: {
+  problems: AutomationProblem[];
+  today: string;
+  muted?: boolean;
+}) {
+  return (
+    <ul
+      className={`${cardClass} divide-y divide-zinc-200 text-sm dark:divide-zinc-800 ${
+        muted ? "text-zinc-600 dark:text-zinc-400" : ""
+      }`}
+    >
+      {problems.map((problem) => {
+        const badge = problemBadge(problem);
+        return (
+          <li
+            key={problem._id}
+            className="flex flex-wrap items-start justify-between gap-2 py-2 first:pt-0 last:pb-0"
+          >
+            <span className="min-w-0 break-words">
+              {describeProblem(problem, today)}
+            </span>
+            <Badge tone={badge.tone}>{badge.label}</Badge>
+          </li>
+        );
+      })}
     </ul>
   );
 }

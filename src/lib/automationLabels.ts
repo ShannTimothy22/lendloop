@@ -2,7 +2,7 @@
 // ago"). Pure functions: the server decides WHAT each viewer may see
 // (convex/views.ts); this only turns what arrived into a sentence.
 
-import { daysInRange, toDay } from "./days";
+import { daysInRange, formatRange, toDay } from "./days";
 
 export type ActivityType =
   | "request_created"
@@ -17,6 +17,8 @@ export type ActivityItem = {
   type: ActivityType;
   status: "sent" | "failed" | "skipped";
   reason?: string;
+  /** The message failed first and went out on a later attempt. */
+  deliveredOnRetry?: boolean;
   /** Server timestamp in milliseconds. */
   at: number;
 };
@@ -92,7 +94,12 @@ export function describeActivity(
         : " to you";
 
   if (item.status === "sent") {
-    return { text: `${subject} sent${recipient} ${when}`, tone: "muted" };
+    return {
+      text: item.deliveredOnRetry
+        ? `${subject} delivered${recipient} on retry ${when}`
+        : `${subject} sent${recipient} ${when}`,
+      tone: "muted",
+    };
   }
   if (item.status === "skipped") {
     return {
@@ -113,18 +120,78 @@ export function describeAll(
   return items.map((item) => describeActivity(item, context));
 }
 
+// ---------------------------------------------------------------------------
+// The admin's problem list
+// ---------------------------------------------------------------------------
+
 /**
- * One row of the admin's "what went wrong" list. A failed n8n run carries a
- * `detail` (workflow, node, execution id); a loan event says which tool.
+ * One row of the admin's list, as automationEvents.recentProblems returns
+ * it. `state` is decided on the server (see there for what each means);
+ * nothing here re-derives it.
  */
-export function describeProblem(
-  problem: ActivityItem & { detail?: string; toolName: string | null },
-  today: string,
-): string {
-  const when = whenLabel(problem.at, today);
-  if (problem.type === "workflow_error") {
-    return `n8n run failed ${when}: ${problem.detail ?? "no details"}`;
+export type ProblemItem = ActivityItem & {
+  state: "needs_attention" | "delivered_on_retry" | "nothing_to_do";
+  /** Only on a failed n8n run: workflow, node and execution id. */
+  detail?: string;
+  /** Both null when the event is about no loan. */
+  toolName: string | null;
+  dates: { startDate: string; endDate: string } | null;
+};
+
+/** "Drill, Jun 16 – Jun 17": which loan a row is about, or null for none. */
+function loanLabel(problem: ProblemItem): string | null {
+  if (problem.dates === null) {
+    return problem.toolName;
   }
-  const line = describeActivity(problem, { viewer: "admin", today }).text;
-  return problem.toolName ? `${line} · ${problem.toolName}` : line;
+  const { startDate, endDate } = problem.dates;
+  return `${problem.toolName ?? "a removed listing"}, ${formatRange(startDate, endDate)}`;
+}
+
+/**
+ * One row as a sentence. A failed n8n run carries a `detail` (where to look
+ * in n8n); every row that belongs to a loan ends with which one.
+ */
+export function describeProblem(problem: ProblemItem, today: string): string {
+  const delivered = problem.state === "delivered_on_retry";
+  const line =
+    problem.type === "workflow_error"
+      ? `n8n run failed ${whenLabel(problem.at, today)}${
+          delivered ? ", the email was delivered on a retry" : ""
+        }: ${problem.detail ?? "no details"}`
+      : describeActivity(
+          { ...problem, deliveredOnRetry: delivered },
+          { viewer: "admin", today },
+        ).text;
+  const loan = loanLabel(problem);
+  return loan === null ? line : `${line} · ${loan}`;
+}
+
+/** The badge beside a row: its outcome in a word or two. */
+export function problemBadge(problem: ProblemItem): {
+  label: string;
+  tone: "red" | "amber" | "green" | "gray";
+} {
+  if (problem.state === "delivered_on_retry") {
+    return { label: "Delivered on retry", tone: "green" };
+  }
+  if (problem.status === "skipped") {
+    return {
+      label: "Skipped",
+      tone: problem.state === "needs_attention" ? "amber" : "gray",
+    };
+  }
+  return { label: "Failed", tone: "red" };
+}
+
+/**
+ * The two halves of the list: what is still wrong, and what is only kept as
+ * a record. The server already sends them in this order.
+ */
+export function splitProblems<Problem extends Pick<ProblemItem, "state">>(
+  problems: Problem[],
+): { attention: Problem[]; history: Problem[] } {
+  return {
+    attention: problems.filter((problem) => problem.state === "needs_attention"),
+    history: problems.filter((problem) => problem.state !== "needs_attention"),
+  };
 }

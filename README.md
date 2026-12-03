@@ -101,11 +101,26 @@ Other commands:
 
 What the automation did is shown in the app. A loan card lists its latest
 events ("Overdue reminder sent to you 2 days ago", "Approval email to you
-skipped today: no verified email on file"), and the Admin page has an
-"Automation problems" list of everything that failed or was skipped, including
-failed n8n runs. Each person sees only the events about messages to
-themselves; an owner also sees whether overdue reminders went out to the
-borrower, but not why one did not. Admins see everything, with reasons.
+skipped today: no verified email on file"). Each person sees only the events
+about messages to themselves; an owner also sees whether overdue reminders
+went out to the borrower, but not why one did not. Admins see everything, with
+reasons.
+
+The Admin page has an "Automation" section in two parts:
+
+- **Needs attention**: what failed and has not been delivered since, failed
+  n8n runs, and messages skipped because notifications are not set up. The
+  heading shows the count, or "All clear".
+- **History**: what needs no action. A message that failed and then went out
+  is marked "Delivered on retry" (on the loan card too), and so is the failed
+  n8n run behind it. Messages skipped because the recipient has no verified
+  email are listed here as well.
+
+A failed n8n run says which loan it belongs to (tool and dates) when the run
+was handling one notification: workflow 1 names the event in the error it
+raises, and the error workflow passes on that id and nothing else of the
+error text. An item leaves "Needs attention" only by being delivered; there is
+no "mark as handled" button.
 
 How it is secured:
 

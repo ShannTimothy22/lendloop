@@ -9,8 +9,10 @@
 // It then checks the other direction, the Convex HTTP endpoints that n8n
 // calls: unsigned and wrongly signed requests must get 401, a correctly
 // signed one must be accepted, and a correctly signed one replayed to a
-// different endpoint must get 401 too. Those checks read the list of overdue
-// loans (only its size is printed) and write nothing.
+// different endpoint must get 401 too. The one valid call is the overdue
+// list (only its size is printed). It writes what that call always writes
+// and nothing else: a "skipped" record for an overdue borrower who has no
+// verified email.
 //
 //   npm run n8n:smoke                 against http://localhost:5678
 //   npm run n8n:smoke -- --tunnel     through the public tunnel and gateway
@@ -146,6 +148,34 @@ await check("the same event again (a retry)", 200, 0, () =>
 await check("and a third time, byte for byte (a replay)", 200, 0, () =>
   post(sample, signedHeaders(secret, now, webhook, sample)),
 );
+
+// Through the tunnel only: the gateway (n8n/Caddyfile) must pass that one
+// POST and nothing else. n8n's editor, its login API and the editor's test
+// webhooks share a port with the webhook inside n8n; none may be reachable
+// from the internet. (Locally the port is n8n itself, so this is skipped.)
+if (process.argv.includes("--tunnel")) {
+  console.log("\nWhat the public address exposes\n");
+  const probes = [
+    ["GET", "/", "the n8n editor"],
+    ["GET", "/rest/login", "the n8n login API"],
+    ["POST", "/rest/login", "the n8n login API (POST)"],
+    ["GET", WEBHOOK_PATH, "the webhook path with another method"],
+    ["POST", "/webhook/some-other-workflow", "another webhook path"],
+    ["POST", "/webhook-test/lendloop-loan-events", "the editor's test webhook"],
+  ];
+  for (const [method, path, what] of probes) {
+    const response = await fetch(base + path, {
+      method,
+      ...(method === "POST" ? { body: "{}" } : {}),
+    });
+    const ok = response.status === 404;
+    results.push(ok);
+    console.log(
+      `${ok ? "PASS" : "FAIL"}  ${what} (${method} ${path}): HTTP ${response.status}` +
+        (ok ? "" : "  (expected HTTP 404)"),
+    );
+  }
+}
 
 // ---------------------------------------------------------------------------
 // n8n -> Convex: the signed HTTP endpoints

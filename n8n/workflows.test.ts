@@ -8,6 +8,7 @@
 // $env.NAME, and refers to credentials by id.
 import { describe, expect, test } from "vitest";
 import composeFile from "../docker-compose.yml?raw";
+import caddyfile from "./Caddyfile?raw";
 import envExample from "./.env.example?raw";
 
 const workflowFiles = import.meta.glob<string>("./workflows/*.json", {
@@ -559,6 +560,36 @@ describe("the other committed n8n files", () => {
       .filter((line) => /^[A-Z0-9_]+=/.test(line));
 
     expect(assignments.sort()).toEqual(ALLOWED_ENV.map((name) => `${name}=`).sort());
+  });
+
+  test("the gateway lets through one method on one path and answers 404 to everything else", () => {
+    // The configuration without comments and layout, compared as a whole:
+    // any added route, method or path is a failing test.
+    const rules = caddyfile
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line !== "" && !line.startsWith("#"))
+      .join(" ");
+
+    expect(rules).toBe(
+      "{ admin off auto_https off } " +
+        ":8080 { " +
+        "@webhook { method POST path /webhook/lendloop-loan-events } " +
+        "handle @webhook { request_body { max_size 64KB } reverse_proxy n8n:5678 } " +
+        "handle { respond 404 } " +
+        "}",
+    );
+  });
+
+  test("the tunnel points at the gateway, never at n8n, and the gateway has no port on the host", () => {
+    expect(composeFile).toContain("--url http://gateway:8080");
+    expect(composeFile).not.toMatch(/--url\s+\S*n8n/);
+    const gateway = composeFile.slice(
+      composeFile.indexOf("\n  gateway:"),
+      composeFile.indexOf("\n  tunnel:"),
+    );
+    expect(gateway).toContain("caddy:");
+    expect(gateway).not.toMatch(/^\s+ports:/m);
   });
 
   test("docker-compose.yml holds no secret and publishes ports on localhost only", () => {

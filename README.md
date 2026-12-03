@@ -15,6 +15,23 @@ security decisions with the tests that back them, and what is not done.
 [Testing](#8-testing) · [Known limits](#9-known-limits) ·
 [For production](#10-what-i-would-change-for-production)
 
+## Screenshots
+
+**Browse.** Every listed tool with its availability and booked days,
+filterable by category.
+
+![The Browse page](docs/screenshots/browse.png)
+
+**A notification in the mock inbox.** Sent by the real workflow from a signed
+sample event (sample names). Emails are plain text on purpose.
+
+![The new-request email in the mock inbox](docs/screenshots/email.png)
+
+**Admin → Automation.** Two emails that failed at first and went out on a
+later attempt, so nothing needs attention.
+
+![The Automation section of the Admin page](docs/screenshots/admin-automation.png)
+
 ## 1. Features
 
 | Brief | Where it is |

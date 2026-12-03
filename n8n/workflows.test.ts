@@ -268,9 +268,21 @@ describe("the request-notification workflow verifies before it acts", () => {
   });
 
   test("an event is remembered only after its email went out", () => {
-    // If sending fails, the run errors before "Remember event", so the id is
-    // not recorded and the sender's retry is processed normally.
-    expect(next("Send email")).toEqual([["Remember event"]]);
+    // If sending fails, the item leaves through the node's error output to a
+    // node that stops the run (see errorReport.test.ts), never through the
+    // first output. So the id is not recorded and the sender's retry is
+    // processed normally.
+    expect(next("Send email")).toEqual([
+      ["Remember event"],
+      ["Email could not be sent"],
+    ]);
+    expect(next("Email could not be sent")).toEqual([]);
+    const leadsToRemember = Object.entries(workflow.connections)
+      .filter(([, outputs]) =>
+        JSON.stringify(outputs).includes('"node":"Remember event"'),
+      )
+      .map(([from]) => from);
+    expect(leadsToRemember).toEqual(["Send email"]);
     expect(next("Remember event")).toEqual([["Respond 200"]]);
     const remember: string = node("Remember event").parameters.jsCode;
     expect(remember).toContain("$getWorkflowStaticData('global')");
@@ -478,10 +490,18 @@ describe("the error workflow: no run fails silently", () => {
 
   test("it says where the run failed and does not send the error message", () => {
     const code: string = node("Sign the error report").parameters.jsCode;
-    const body = code.slice(
-      code.indexOf("JSON.stringify("),
-      code.indexOf("});", code.indexOf("JSON.stringify(")),
-    );
+    // Everything that builds the report: from the object to its one
+    // serialization. (errorReport.test.ts runs this code on real-looking
+    // failures; this is the cheap structural check.)
+    const start = code.indexOf("const report = {");
+    const end = code.indexOf("JSON.stringify(report)");
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const body = code.slice(start, end);
+    // The message is read in exactly one place, by a pattern that can only
+    // yield an event id.
+    expect(code.match(/error\?\.message/g)).toHaveLength(1);
+    expect(code).toContain("report.eventId = reference[1]");
 
     expect(body).toContain("workflowId");
     expect(body).toContain("workflowName");

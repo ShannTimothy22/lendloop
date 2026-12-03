@@ -81,6 +81,7 @@
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 1000,
+      "onError": "continueErrorOutput",
       "credentials": {
         "smtp": {
           "id": "lendloopMailpitSmtp1",
@@ -195,6 +196,21 @@
           "responseCode": 200
         }
       }
+    },
+    {
+      "id": "0b1c7c1e-6a40-4f0e-9d5b-1f2a3b4c5d0a",
+      "name": "Email could not be sent",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        140
+      ],
+      "notes": "Reached only when Send email has failed after its retries. It fails the run on purpose: n8n answers 500, so the sender retries, and the error workflow is started. The text names the event that was being handled, so the app can say which loan the failure belongs to. It contains nothing from the mail server's own error.",
+      "parameters": {
+        "errorType": "errorMessage",
+        "errorMessage": "=Email could not be sent [event {{ $('Verify signature and timestamp').first().json.eventId }}]"
+      }
     }
   ],
   "connections": {
@@ -261,6 +277,13 @@
         [
           {
             "node": "Remember event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Email could not be sent",
             "type": "main",
             "index": 0
           }

@@ -44,6 +44,9 @@ n8n runs locally in Docker and sends the emails. There are two workflows:
 2. **Overdue reminders.** Once a day (08:00 UTC) n8n asks Convex which loans
    are overdue, emails each borrower, and reports back per loan whether that
    worked.
+3. **Report failed runs.** The error workflow of the other two. When a run of
+   either fails, it tells Convex, which records the failure so that it is
+   visible in the app and not only inside n8n.
 
 The app's backend (Convex) runs in the cloud, so it reaches the local n8n
 through a tunnel that is part of the same `docker compose` setup. Emails go to
@@ -108,7 +111,8 @@ How it is secured:
 - **No unauthenticated endpoint.** Convex's HTTP endpoints
   (`GET /automation/overdue-loans`, `POST /automation/reminder-result`) can
   only be defined through one wrapper that verifies the signature before the
-  handler runs; a lint rule and a test enforce that.
+  handler runs; a lint rule and a test enforce that. The same goes for
+  `POST /automation/workflow-error`.
 - **Idempotent write-backs.** A reminder result is stored under loan id +
   date, so n8n retrying a report never creates a second record, and a loan
   already reminded today is not listed again.
@@ -126,10 +130,15 @@ How it is secured:
   overdue list carries the loan id, the tool name, the due date, the owner's
   name, and the borrower's name and email. Nothing else leaves the database,
   and a borrower without a verified email is not sent to n8n at all.
-- **No silent failures.** Each notification ends as a row in the
-  `automationEvents` table: `sent`, `failed` (with the reason, after retries)
-  or `skipped` (for example `NO_VERIFIED_EMAIL`). A failed notification never
-  undoes the loan action that caused it.
+- **No silent failures.** Each notification and each reminder ends as a row in
+  the `automationEvents` table: `sent`, `failed` (with the reason, after
+  retries) or `skipped` (for example `NO_VERIFIED_EMAIL`). A failed
+  notification never undoes the loan action that caused it. The nodes that
+  call out retry on their own, and a run that still fails is reported by the
+  error workflow as a `workflow_error` row naming the workflow, the node and
+  the execution id. It does not include the error message, which can quote an
+  email address; the details are in n8n under that execution id. (To see it:
+  `docker compose stop mailpit`, trigger a notification, start it again.)
 
 The tunnel is a development convenience. It is a Cloudflare "quick tunnel":
 no account, no uptime guarantee, and Cloudflare terminates the TLS connection,

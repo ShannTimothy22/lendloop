@@ -97,4 +97,35 @@ http.route({
   }),
 });
 
+/**
+ * A run of an n8n workflow failed: { workflowId, workflowName, executionId,
+ * node }. Sent by the error workflow. Idempotent on workflowId + executionId.
+ */
+http.route({
+  path: "/automation/workflow-error",
+  method: "POST",
+  handler: signedHttpAction(async (ctx, { rawBody }) => {
+    const body = strictStringObject(rawBody, [
+      "workflowId",
+      "workflowName",
+      "executionId",
+      "node",
+    ]);
+    if (body === null) {
+      return jsonResponse(400, { error: "invalid request" });
+    }
+    try {
+      await ctx.runMutation(internal.automationEvents.recordWorkflowError, {
+        workflowId: body.workflowId!,
+        workflowName: body.workflowName!,
+        executionId: body.executionId!,
+        node: body.node!,
+      });
+    } catch (error) {
+      return errorResponse(error);
+    }
+    return jsonResponse(200, { ok: true });
+  }),
+});
+
 export default http;

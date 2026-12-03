@@ -193,6 +193,24 @@ expectStatus(
     .status,
 );
 
+// A failed-run report that is signed but malformed: the signature is
+// accepted, the content is refused, and nothing is recorded.
+const badReport = JSON.stringify({ workflowId: "smoke:test" });
+const errors = "/automation/workflow-error";
+expectStatus("report a failed run, unsigned", 401, (await convex(errors, "POST", {}, badReport)).status);
+expectStatus(
+  "report a failed run, signed with the other direction's secret",
+  401,
+  (await convex(errors, "POST", signedHeaders(env.N8N_WEBHOOK_SECRET, nowSeconds(), badReport), badReport))
+    .status,
+);
+expectStatus(
+  "report a failed run, correctly signed but malformed",
+  400,
+  (await convex(errors, "POST", signedHeaders(env.CONVEX_HTTP_SECRET, nowSeconds(), badReport), badReport))
+    .status,
+);
+
 if (results.includes(false)) {
   fail("Smoke test FAILED.");
 }

@@ -99,6 +99,7 @@ describe("every HTTP route is behind the signature check", () => {
     expect(routes.map(([path, method]) => `${method} ${path}`).sort()).toEqual([
       "GET /automation/overdue-loans",
       "POST /automation/reminder-result",
+      "POST /automation/workflow-error",
     ]);
   });
 });
@@ -506,6 +507,129 @@ describe("POST /automation/reminder-result", () => {
     expect(after).toEqual(before);
     // And the key namespace differs from the notifications' ("loan:...").
     expect((await reminderEvents(t))[0].idempotencyKey).toMatch(/^reminder:/);
+  });
+});
+
+describe("POST /automation/workflow-error", () => {
+  const ERROR = "/automation/workflow-error";
+  const report = {
+    workflowId: "lendloopRequestNotif1",
+    workflowName: "LendLoop 1: Request notification",
+    executionId: "41",
+    node: "Send email",
+  };
+  const postError = (t: T, body: unknown) =>
+    signed(t, ERROR, { body: JSON.stringify(body) });
+  const errorEvents = async (t: T) =>
+    (await events(t)).filter((event) => event.type === "workflow_error");
+
+  test("records a failed n8n run as a failed automation event, so it is visible in the app", async () => {
+    const t = setup();
+
+    const response = await postError(t, report);
+
+    expect(response.status).toBe(200);
+    const recorded = await errorEvents(t);
+    expect(recorded).toMatchObject([
+      {
+        type: "workflow_error",
+        status: "failed",
+        reason: "WORKFLOW_ERROR",
+        detail: "LendLoop 1: Request notification · Send email · execution 41",
+        idempotencyKey: "error:lendloopRequestNotif1:41",
+        attempts: 1,
+      },
+    ]);
+    // A failed run is not about one particular loan.
+    expect(recorded[0]).not.toHaveProperty("loanId");
+  });
+
+  test("is idempotent: the error workflow retrying its report creates one record", async () => {
+    const t = setup();
+
+    await postError(t, report);
+    await postError(t, report);
+    await postError(t, report);
+
+    expect(await errorEvents(t)).toHaveLength(1);
+  });
+
+  test("another execution, or another workflow, is another record", async () => {
+    const t = setup();
+
+    await postError(t, report);
+    await postError(t, { ...report, executionId: "42" });
+    await postError(t, {
+      ...report,
+      workflowId: "lendloopOverdueRemind1",
+      workflowName: "LendLoop 2: Overdue reminders",
+      node: "Fetch overdue loans",
+    });
+
+    expect(
+      (await errorEvents(t)).map((event) => event.idempotencyKey).sort(),
+    ).toEqual([
+      "error:lendloopOverdueRemind1:41",
+      "error:lendloopRequestNotif1:41",
+      "error:lendloopRequestNotif1:42",
+    ]);
+  });
+
+  test("an unsigned or wrongly signed report is refused and records nothing", async () => {
+    const t = setup();
+    const body = JSON.stringify(report);
+
+    const unsigned = await t.fetch(ERROR, { method: "POST", body });
+    const otherSecret = await signed(t, ERROR, { body, secret: N8N_WEBHOOK_SECRET });
+    const stale = await signed(t, ERROR, { body, signedAtMs: Date.now() - 6 * 60_000 });
+
+    for (const response of [unsigned, otherSecret, stale]) {
+      expect(response.status).toBe(401);
+      expect(await response.text()).toBe('{"error":"unauthorized"}');
+    }
+    expect(await errorEvents(t)).toEqual([]);
+  });
+
+  test("signed but malformed reports are refused: no free text gets into the log", async () => {
+    const t = setup();
+
+    const cases: [string, unknown][] = [
+      ["a missing field", { workflowId: "w", workflowName: "W", executionId: "1" }],
+      ["an extra field", { ...report, message: "bob@example.com rejected" }],
+      ["an error message smuggled in as the node name", { ...report, node: "550 mailbox <bob@example.com> unavailable" }],
+      ["a workflow id with a separator in it", { ...report, workflowId: "a:b" }],
+      ["an execution id with a separator in it", { ...report, executionId: "1:2" }],
+      ["an over-long name", { ...report, workflowName: "x".repeat(101) }],
+      ["an empty id", { ...report, executionId: "" }],
+      ["a wrong type", { ...report, executionId: 41 }],
+      ["markup in a name", { ...report, workflowName: "<img src=x onerror=alert(1)>" }],
+      ["an array", [report]],
+    ];
+    for (const [label, body] of cases) {
+      const response = await postError(t, body);
+      expect(response.status, label).toBe(400);
+    }
+    expect((await signed(t, ERROR, { body: "not json" })).status).toBe(400);
+
+    expect(await errorEvents(t)).toEqual([]);
+  });
+
+  test("it can only write workflow-error records: it cannot touch a loan's notification or reminder records", async () => {
+    const { t, loanId } = await drillOverdue();
+    await t.finishAllScheduledFunctions(() => {});
+    await postResult(t, { loanId, reminderDate: "2026-06-20", status: "sent" });
+    const before = (await events(t)).filter((e) => e.type !== "workflow_error");
+
+    // Ids shaped like the other records' keys cannot be expressed: ":" is
+    // not allowed in either id, and the "error:" prefix is added by the server.
+    expect(
+      (await postError(t, { ...report, workflowId: `reminder:${loanId}`, executionId: "2026-06-20" })).status,
+    ).toBe(400);
+    await postError(t, report);
+
+    const after = (await events(t)).filter((e) => e.type !== "workflow_error");
+    expect(after).toEqual(before);
+    expect((await errorEvents(t))[0].idempotencyKey).toMatch(/^error:/);
   });
 });
 

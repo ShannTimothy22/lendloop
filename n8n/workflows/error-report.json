@@ -1,0 +1,96 @@
+{
+  "id": "lendloopErrorReport01",
+  "name": "LendLoop 3: Report failed runs",
+  "active": false,
+  "nodes": [
+    {
+      "id": "2d3e9e3a-8c62-4b2a-9f7d-3b4c5d6e7f01",
+      "name": "A LendLoop workflow failed",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "2d3e9e3a-8c62-4b2a-9f7d-3b4c5d6e7f02",
+      "name": "Sign the error report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Runs when any execution of another LendLoop workflow fails. It tells\n// Convex, which records a failed automation event, so the failure shows up\n// in the app and not only in n8n's own execution list.\n//\n// What is sent: which workflow, which execution, and which node failed.\n// What is NOT sent: the error message. A mail server's error or a failed\n// request can quote an email address or other data from the run; whoever\n// investigates can open the execution in n8n by its id.\nconst crypto = require('crypto');\n\nconst secret = $env.CONVEX_HTTP_SECRET;\nif (typeof secret !== 'string' || secret.length < 32) {\n  throw new Error('CONVEX_HTTP_SECRET is not set (run: npm run n8n:setup).');\n}\nconst base = String($env.CONVEX_SITE_URL ?? '').replace(/\\/+$/, '');\nif (!/^https:\\/\\//.test(base) && !/^http:\\/\\/(localhost|127\\.0\\.0\\.1|host\\.docker\\.internal)(:\\d+)?$/.test(base)) {\n  throw new Error('CONVEX_SITE_URL is not set to an https address (run: npm run n8n:setup).');\n}\n\nconst failure = $input.first().json;\n// Names are trimmed to what Convex accepts: letters, digits and a little\n// punctuation, at most 100 characters.\nconst label = (value, fallback) => {\n  const cleaned = String(value ?? '').replace(/[^\\p{L}\\p{N} .:()_-]+/gu, ' ').trim().slice(0, 100);\n  return cleaned || fallback;\n};\n\n// The body is serialized once; these exact bytes are signed and sent.\nconst rawBody = JSON.stringify({\n  workflowId: label(failure.workflow?.id, 'unknown'),\n  workflowName: label(failure.workflow?.name, 'Unknown workflow'),\n  // A failure while a trigger was starting has no execution yet.\n  executionId: label(failure.execution?.id, 'trigger-' + Date.now()),\n  node: label(failure.execution?.lastNodeExecuted, 'unknown'),\n});\n\n// signature = hex( HMAC-SHA256( secret, timestamp + \".\" + rawBody ) )\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = crypto\n  .createHmac('sha256', secret)\n  .update(timestamp + '.' + rawBody)\n  .digest('hex');\n\nreturn [{\n  json: { url: base + '/automation/workflow-error', rawBody, timestamp, signature },\n}];\n"
+      }
+    },
+    {
+      "id": "2d3e9e3a-8c62-4b2a-9f7d-3b4c5d6e7f03",
+      "name": "Report failure to Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {
+          "timeout": 15000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "A LendLoop workflow failed": {
+      "main": [
+        [
+          {
+            "node": "Sign the error report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign the error report": {
+      "main": [
+        [
+          {
+            "node": "Report failure to Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

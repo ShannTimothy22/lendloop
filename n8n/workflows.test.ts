@@ -438,6 +438,67 @@ describe("the overdue-reminder workflow", () => {
   });
 });
 
+describe("the error workflow: no run fails silently", () => {
+  const { workflow, node, next } = load("error-report.json");
+
+  test("both working workflows name it as their error workflow", () => {
+    for (const file of ["request-notification.json", "overdue-reminders.json"]) {
+      expect(load(file).workflow.settings.errorWorkflow, file).toBe(workflow.id);
+    }
+    // It does not report its own failures to itself.
+    expect(workflow.settings.errorWorkflow).toBeUndefined();
+    expect(workflow.id).toBe("lendloopErrorReport01");
+  });
+
+  test("a failure goes: error trigger -> signed report -> Convex", () => {
+    expect(node("A LendLoop workflow failed").type).toBe(
+      "n8n-nodes-base.errorTrigger",
+    );
+    expect(next("A LendLoop workflow failed")).toEqual([["Sign the error report"]]);
+    expect(next("Sign the error report")).toEqual([["Report failure to Convex"]]);
+    expect(next("Report failure to Convex")).toEqual([]);
+  });
+
+  test("the report is signed with the n8n -> Convex secret and sent as the bytes that were signed", () => {
+    const code: string = node("Sign the error report").parameters.jsCode;
+
+    expect(code).toContain("$env.CONVEX_HTTP_SECRET");
+    expect(code).not.toContain("N8N_WEBHOOK_SECRET");
+    expect(code).toContain("createHmac('sha256', secret)");
+    expect(code).toContain("timestamp + '.' + rawBody");
+    expect(code.match(/JSON\.stringify\(/g)).toHaveLength(1);
+    expect(node("Report failure to Convex").parameters).toMatchObject({
+      method: "POST",
+      url: "={{ $json.url }}",
+      contentType: "raw",
+      rawContentType: "application/json",
+      body: "={{ $json.rawBody }}",
+    });
+  });
+
+  test("it says where the run failed and does not send the error message", () => {
+    const code: string = node("Sign the error report").parameters.jsCode;
+    const body = code.slice(
+      code.indexOf("JSON.stringify("),
+      code.indexOf("});", code.indexOf("JSON.stringify(")),
+    );
+
+    expect(body).toContain("workflowId");
+    expect(body).toContain("workflowName");
+    expect(body).toContain("executionId");
+    expect(body).toContain("lastNodeExecuted");
+    // An error message can quote an address or other data from the run.
+    expect(body).not.toMatch(/message|stack|error\b/);
+  });
+
+  test("the report itself is retried", () => {
+    const report = node("Report failure to Convex");
+
+    expect(report.retryOnFail).toBe(true);
+    expect(report.maxTries).toBeGreaterThanOrEqual(3);
+  });
+});
+
 describe("the other committed n8n files", () => {
   test("the mock-inbox credential has no username or password", () => {
     const credentials = Object.values(credentialFiles).flatMap((raw) =>

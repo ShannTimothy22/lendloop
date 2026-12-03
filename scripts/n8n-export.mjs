@@ -21,6 +21,7 @@ import { ROOT, fail } from "./n8n-lib.mjs";
 const WORKFLOWS = {
   lendloopRequestNotif1: "request-notification.json",
   lendloopOverdueRemind1: "overdue-reminders.json",
+  lendloopErrorReport01: "error-report.json",
 };
 
 /** The fields that define a workflow, in the order they are written. */

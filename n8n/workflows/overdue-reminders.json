@@ -289,7 +289,8 @@
     }
   },
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "errorWorkflow": "lendloopErrorReport01"
   },
   "pinData": {}
 }

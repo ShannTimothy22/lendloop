@@ -55,6 +55,8 @@ export const automationEventTypeValidator = v.union(
   ...notificationTypeValidator.members,
   // The daily reminder to a borrower whose loan is overdue (n8n -> Convex).
   v.literal("overdue_reminder"),
+  // A run of one of the n8n workflows failed (reported by the error workflow).
+  v.literal("workflow_error"),
 );
 
 export const automationStatusValidator = v.union(
@@ -133,11 +135,16 @@ export default defineSchema({
   // It is a log about delivery, not a copy of the message: no names, no
   // emails and no payload are stored here.
   automationEvents: defineTable({
-    loanId: v.id("loans"),
+    // Absent on a workflow_error: a failed run is not about one loan.
+    loanId: v.optional(v.id("loans")),
     type: automationEventTypeValidator,
     status: automationStatusValidator,
     // Machine-readable, e.g. "NO_VERIFIED_EMAIL", "HTTP_503". Absent on sent.
     reason: v.optional(v.string()),
+    // Only on a workflow_error: which workflow, node and execution, so an
+    // admin can find the run in n8n. Built by the server from validated
+    // labels; never an error message, which could quote personal data.
+    detail: v.optional(v.string()),
     // One row per key. Convex has no unique constraint, so uniqueness is
     // enforced by automationEvents.record, the only writer, which looks the
     // key up through the index and updates the row if it exists. Inside a

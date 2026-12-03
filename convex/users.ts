@@ -9,6 +9,7 @@ import {
   identityMutation,
   userQuery,
 } from "./functions";
+import { LIST_LIMIT } from "./limits";
 import { roleValidator } from "./schema";
 
 const USER_NAME_MAX = 100;
@@ -149,7 +150,7 @@ export const listForAdmin = adminQuery({
     }),
   ),
   handler: async (ctx) => {
-    const users = await ctx.db.query("users").order("desc").take(200);
+    const users = await ctx.db.query("users").order("desc").take(LIST_LIMIT);
     return await Promise.all(
       users.map(async (user) => {
         const tools = await ctx.db

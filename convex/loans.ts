@@ -15,7 +15,7 @@ import {
   userMutation,
   userQuery,
 } from "./functions";
-import { MAX_LOAN_DAYS } from "./limits";
+import { LIST_LIMIT, MAX_LOAN_DAYS } from "./limits";
 import {
   OPEN_LOAN_STATUSES,
   canTransition,
@@ -33,7 +33,6 @@ import {
   usersById,
 } from "./views";
 
-const LIST_LIMIT = 200;
 
 type DayRange = { startDate: string; endDate: string };
 

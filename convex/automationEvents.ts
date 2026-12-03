@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 // restricted builders (see convex/functions.ts).
 import { internalMutation, type MutationCtx } from "./_generated/server";
 import { adminQuery, fail } from "./functions";
+import { OPEN_PROBLEMS_LIMIT } from "./limits";
 import { notificationKey, type NotificationType } from "./notifications";
 import {
   automationEventTypeValidator,
@@ -108,7 +109,6 @@ export const record = internalMutation({
 
 /** How many events the admin list looks back over, and how many it shows. */
 const PROBLEM_SCAN_LIMIT = 300;
-const OPEN_LIST_LIMIT = 20;
 const HISTORY_LIST_LIMIT = 10;
 
 /**
@@ -225,7 +225,7 @@ export const recentProblems = adminQuery({
 
     const open = listed
       .filter((entry) => entry.state === "needs_attention")
-      .slice(0, OPEN_LIST_LIMIT);
+      .slice(0, OPEN_PROBLEMS_LIMIT);
     const history = listed
       .filter((entry) => entry.state !== "needs_attention")
       .slice(0, HISTORY_LIST_LIMIT);

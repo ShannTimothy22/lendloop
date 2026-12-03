@@ -9,7 +9,7 @@ import {
   userMutation,
   userQuery,
 } from "./functions";
-import { TOOL_DESCRIPTION_MAX, TOOL_NAME_MAX } from "./limits";
+import { LIST_LIMIT, TOOL_DESCRIPTION_MAX, TOOL_NAME_MAX } from "./limits";
 import { transitionLoan, type OPEN_LOAN_STATUSES } from "./loanStatus";
 import { toolCategoryValidator, toolConditionValidator } from "./schema";
 import {
@@ -24,7 +24,6 @@ import {
 } from "./views";
 
 const PUBLIC_LIST_LIMIT = 100;
-const LIST_LIMIT = 200;
 
 /**
  * The only unauthenticated function in the app: what the public landing page

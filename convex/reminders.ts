@@ -49,8 +49,13 @@ export function reminderKey(loanId: string, reminderDate: string): string {
  *     with it, so the address question never leaves Convex; it is recorded
  *     here as skipped / NO_VERIFIED_EMAIL instead of being silently dropped.
  *
- * That second point is why this is a mutation behind a GET. The write is
- * idempotent (same key every time that day), so repeating the GET is safe.
+ * That second point is why this is a mutation, and why the endpoint in
+ * front of it is a POST and not a GET. Reading the list and recording the
+ * skips happen in this one transaction on purpose: both come from the same
+ * snapshot of the data, so what n8n is told and what the log says cannot
+ * disagree (as they could if a borrower verified their address between a
+ * separate read and a separate write). The write is idempotent (same key
+ * every time that day), so n8n retrying the call is safe.
  */
 export const collectOverdue = internalMutation({
   args: {},

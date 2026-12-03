@@ -369,6 +369,15 @@ describe("the overdue-reminder workflow", () => {
     expect(next("One reminder per loan")).toEqual([["Send reminder"]]);
   });
 
+  test("asking for the list is a POST with no body: the call also records who could not be reminded, so it is not a GET", () => {
+    const fetchList = node("Fetch overdue loans");
+
+    expect(fetchList.parameters.method).toBe("POST");
+    expect(fetchList.parameters.sendBody ?? false).toBe(false);
+    // What is signed is the empty body that is sent.
+    expect(node("Sign the request").parameters.jsCode).toContain("sign('')");
+  });
+
   test("every request to Convex is signed with this direction's secret, read by name", () => {
     const signers = ["Sign the request", "Sign result: sent", "Sign result: failed"];
     for (const name of signers) {

@@ -46,7 +46,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "// Signs the request for today's overdue loans. A GET has no body, so the\n// signed message is the timestamp followed by a dot.\nconst crypto = require('crypto');\n\n// The secret and the address come from the container's environment; this\n// workflow holds only their names.\nconst secret = $env.CONVEX_HTTP_SECRET;\nif (typeof secret !== 'string' || secret.length < 32) {\n  throw new Error('CONVEX_HTTP_SECRET is not set (run: npm run n8n:setup).');\n}\nconst base = String($env.CONVEX_SITE_URL ?? '').replace(/\\/+$/, '');\n// The signed request must not travel in the clear. Plain http is accepted\n// only for a Convex backend running on this machine.\nif (!/^https:\\/\\//.test(base) && !/^http:\\/\\/(localhost|127\\.0\\.0\\.1|host\\.docker\\.internal)(:\\d+)?$/.test(base)) {\n  throw new Error('CONVEX_SITE_URL is not set to an https address (run: npm run n8n:setup).');\n}\n\n// signature = hex( HMAC-SHA256( secret, timestamp + \".\" + rawBody ) )\n// The same scheme as convex/hmac.ts, which verifies it on the other side.\nconst sign = (rawBody) => {\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const signature = crypto\n    .createHmac('sha256', secret)\n    .update(timestamp + '.' + rawBody)\n    .digest('hex');\n  return { timestamp, signature };\n};\n\nreturn [{\n  json: {\n    url: base + '/automation/overdue-loans',\n    ...sign(''),\n  },\n}];\n"
+        "jsCode": "// Signs the request for today's overdue loans. It is a POST, because on the\n// Convex side the call also records which borrowers could not be reminded,\n// but it sends no body: the signed body is the empty string.\nconst crypto = require('crypto');\n\n// The secret and the address come from the container's environment; this\n// workflow holds only their names.\nconst secret = $env.CONVEX_HTTP_SECRET;\nif (typeof secret !== 'string' || secret.length < 32) {\n  throw new Error('CONVEX_HTTP_SECRET is not set (run: npm run n8n:setup).');\n}\nconst base = String($env.CONVEX_SITE_URL ?? '').replace(/\\/+$/, '');\n// The signed request must not travel in the clear. Plain http is accepted\n// only for a Convex backend running on this machine.\nif (!/^https:\\/\\//.test(base) && !/^http:\\/\\/(localhost|127\\.0\\.0\\.1|host\\.docker\\.internal)(:\\d+)?$/.test(base)) {\n  throw new Error('CONVEX_SITE_URL is not set to an https address (run: npm run n8n:setup).');\n}\n\n// signature = hex( HMAC-SHA256( secret, timestamp + \".\" + rawBody ) )\n// The same scheme as convex/hmac.ts, which verifies it on the other side.\nconst sign = (rawBody) => {\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const signature = crypto\n    .createHmac('sha256', secret)\n    .update(timestamp + '.' + rawBody)\n    .digest('hex');\n  return { timestamp, signature };\n};\n\nreturn [{\n  json: {\n    url: base + '/automation/overdue-loans',\n    ...sign(''),\n  },\n}];\n"
       }
     },
     {
@@ -62,7 +62,7 @@
       "maxTries": 3,
       "waitBetweenTries": 5000,
       "parameters": {
-        "method": "GET",
+        "method": "POST",
         "url": "={{ $json.url }}",
         "sendHeaders": true,
         "headerParameters": {

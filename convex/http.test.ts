@@ -42,7 +42,8 @@ async function signed(
   options: { method?: string; body?: string; secret?: string; signedAtMs?: number } = {},
 ) {
   const body = options.body ?? "";
-  const method = options.method ?? (body === "" ? "GET" : "POST");
+  // Every endpoint is a POST, including the one that sends no body.
+  const method = options.method ?? "POST";
   const headers = await signRequest(
     options.secret ?? CONVEX_HTTP_SECRET,
     body,
@@ -97,7 +98,7 @@ describe("every HTTP route is behind the signature check", () => {
 
   test("the routes are exactly the documented ones", () => {
     expect(routes.map(([path, method]) => `${method} ${path}`).sort()).toEqual([
-      "GET /automation/overdue-loans",
+      "POST /automation/overdue-loans",
       "POST /automation/reminder-result",
       "POST /automation/workflow-error",
     ]);
@@ -112,37 +113,37 @@ describe("a request that is not correctly signed is refused before the handler r
   async function badRequests(t: T, loanId: Id<"loans">) {
     const body = validBody(loanId);
     const good = await signRequest(CONVEX_HTTP_SECRET, body, Date.now());
-    const goodGet = await signRequest(CONVEX_HTTP_SECRET, "", Date.now());
+    const goodList = await signRequest(CONVEX_HTTP_SECRET, "", Date.now());
     const post = (headers: Record<string, string>, sentBody = body) =>
       t.fetch(RESULT, { method: "POST", headers, body: sentBody });
-    const get = (headers: Record<string, string>) =>
-      t.fetch(OVERDUE, { method: "GET", headers });
+    const list = (headers: Record<string, string>) =>
+      t.fetch(OVERDUE, { method: "POST", headers });
 
     return {
-      "GET, no signature headers": () => get({}),
-      "GET, signature header only": () =>
-        get({ [SIGNATURE_HEADER]: goodGet[SIGNATURE_HEADER] }),
-      "GET, timestamp header only": () =>
-        get({ [TIMESTAMP_HEADER]: goodGet[TIMESTAMP_HEADER] }),
-      "GET, signed with the other direction's secret": async () =>
-        get(await signRequest(N8N_WEBHOOK_SECRET, "", Date.now())),
-      "GET, six minutes old": async () =>
-        get(await signRequest(CONVEX_HTTP_SECRET, "", Date.now() - 6 * 60_000)),
-      "GET, ten minutes in the future": async () =>
-        get(await signRequest(CONVEX_HTTP_SECRET, "", Date.now() + 10 * 60_000)),
-      "GET, a POST's signature reused": () => get(good),
-      "POST, no signature headers": () => post({}),
-      "POST, signed with the other direction's secret": async () =>
+      "list, no signature headers": () => list({}),
+      "list, signature header only": () =>
+        list({ [SIGNATURE_HEADER]: goodList[SIGNATURE_HEADER] }),
+      "list, timestamp header only": () =>
+        list({ [TIMESTAMP_HEADER]: goodList[TIMESTAMP_HEADER] }),
+      "list, signed with the other direction's secret": async () =>
+        list(await signRequest(N8N_WEBHOOK_SECRET, "", Date.now())),
+      "list, six minutes old": async () =>
+        list(await signRequest(CONVEX_HTTP_SECRET, "", Date.now() - 6 * 60_000)),
+      "list, ten minutes in the future": async () =>
+        list(await signRequest(CONVEX_HTTP_SECRET, "", Date.now() + 10 * 60_000)),
+      "list, a result's signature reused": () => list(good),
+      "result, no signature headers": () => post({}),
+      "result, signed with the other direction's secret": async () =>
         post(await signRequest(N8N_WEBHOOK_SECRET, body, Date.now())),
-      "POST, body changed after signing": () =>
+      "result, body changed after signing": () =>
         post(good, body.replace('"sent"', '"failed"')),
-      "POST, six minutes old": async () =>
+      "result, six minutes old": async () =>
         post(await signRequest(CONVEX_HTTP_SECRET, body, Date.now() - 6 * 60_000)),
-      "POST, fresh timestamp on an old signature": async () => {
+      "result, fresh timestamp on an old signature": async () => {
         const old = await signRequest(CONVEX_HTTP_SECRET, body, Date.now() - 3_600_000);
         return post({ ...old, [TIMESTAMP_HEADER]: good[TIMESTAMP_HEADER] });
       },
-      "POST, a garbage signature": () =>
+      "result, a garbage signature": () =>
         post({ ...good, [SIGNATURE_HEADER]: "f".repeat(64) }),
     };
   }
@@ -162,7 +163,7 @@ describe("a request that is not correctly signed is refused before the handler r
 
     // One answer for all of them: a forger is not told which check failed.
     expect([...answers]).toEqual(['{"error":"unauthorized"}']);
-    // The POST handler never ran: no reminder was recorded.
+    // Neither handler ran: no reminder was recorded.
     expect(await reminderEvents(t)).toEqual([]);
   });
 
@@ -183,7 +184,7 @@ describe("a request that is not correctly signed is refused before the handler r
         Date.now(),
       );
       expect(
-        (await t.fetch(OVERDUE, { method: "GET", headers: weak })).status,
+        (await t.fetch(OVERDUE, { method: "POST", headers: weak })).status,
       ).toBe(401);
     }
     expect(await reminderEvents(t)).toEqual([]);
@@ -211,13 +212,75 @@ describe("a request that is not correctly signed is refused before the handler r
 
     // An owner's or an admin's identity is not a signature.
     for (const person of [alice, dana]) {
-      const response = await person.as.fetch(OVERDUE, { method: "GET" });
+      const response = await person.as.fetch(OVERDUE, { method: "POST" });
       expect(response.status).toBe(401);
     }
   });
 });
 
-describe("GET /automation/overdue-loans", () => {
+describe("POST /automation/overdue-loans", () => {
+  /** Alice lent her drill to Nora, who has no verified email; it is overdue. */
+  async function noraOverdue() {
+    const t = setup();
+    const alice = await signIn(t, "Alice");
+    const drillId = await alice.as.mutation(api.tools.create, {
+      name: "Drill",
+      category: "power_tools",
+      condition: "good",
+      description: "",
+    });
+    const nora = t.withIdentity({
+      name: "Nora",
+      subject: "clerk|Nora",
+      email: "nora@example.com",
+      emailVerified: false,
+    });
+    await nora.mutation(api.users.store, {});
+    const loanId = await nora.mutation(api.loans.request, {
+      toolId: drillId,
+      ...june(16, 17),
+    });
+    await alice.as.mutation(api.loans.approve, { loanId });
+    at(20, 8);
+    return { t, loanId };
+  }
+
+  test("it writes (it records who could not be reminded), so it is not a GET: a signed GET finds no endpoint and writes nothing", async () => {
+    const { t } = await noraOverdue();
+
+    // Correctly signed, so this is not the signature check refusing it.
+    const response = await signed(t, OVERDUE, { method: "GET" });
+
+    expect(response.status).toBe(404);
+    // (The 404 text names the path, so "loans" alone would match.)
+    expect(await response.text()).not.toMatch(/reminderDate|"loans"|Nora|nora@/);
+    expect(await reminderEvents(t)).toEqual([]);
+    // The same request as a POST is the one that does the work.
+    expect((await signed(t, OVERDUE)).status).toBe(200);
+    expect(await reminderEvents(t)).toHaveLength(1);
+  });
+
+  test("no other method reaches it either", async () => {
+    const { t } = await noraOverdue();
+
+    for (const method of ["PUT", "PATCH", "DELETE"]) {
+      const response = await signed(t, OVERDUE, { method });
+      expect(response.status, method).toBe(404);
+    }
+    expect(await reminderEvents(t)).toEqual([]);
+  });
+
+  test("it takes no input: a signed request with a body is refused, lists nothing and writes nothing", async () => {
+    const { t } = await noraOverdue();
+
+    for (const body of ["{}", '{"reminderDate":"2026-01-01"}', "null", " "]) {
+      const response = await signed(t, OVERDUE, { body });
+      expect(response.status, body).toBe(400);
+      expect(await response.text(), body).toBe('{"error":"invalid request"}');
+    }
+    expect(await reminderEvents(t)).toEqual([]);
+  });
+
   test("returns each overdue loan with exactly the fields a reminder needs", async () => {
     const { t, loanId } = await drillOverdue();
 

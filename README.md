@@ -132,7 +132,7 @@ How it is secured:
   Convex → n8n, `CONVEX_HTTP_SECRET` for n8n → Convex), so one leaking does
   not open the other.
 - **No unauthenticated endpoint.** Convex's HTTP endpoints
-  (`GET /automation/overdue-loans`, `POST /automation/reminder-result`) can
+  (`POST /automation/overdue-loans`, `POST /automation/reminder-result`) can
   only be defined through one wrapper that verifies the signature before the
   handler runs; a lint rule and a test enforce that. The same goes for
   `POST /automation/workflow-error`.

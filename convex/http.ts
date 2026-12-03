@@ -55,13 +55,27 @@ function errorResponse(error: unknown): Response {
 }
 
 /**
- * The overdue loans to remind about today. See reminders.collectOverdue for
- * what is returned and why it is a mutation behind a GET.
+ * Starts today's reminder run: answers with the overdue loans to remind
+ * about, and records the ones that cannot be reminded. See
+ * reminders.collectOverdue for what is returned.
+ *
+ * A POST, because it writes. GET is the method everything on the way is
+ * allowed to assume is harmless: a proxy may retry or cache it, a monitoring
+ * tool or a link preview may fetch it, logs keep its URL. A request that
+ * changes data must not be one of those. It is still safe to repeat (the
+ * write is idempotent), but that is a property we give it, not one a caller
+ * may assume from the method.
+ *
+ * It takes no input, so a body is refused: nothing a caller sends can
+ * influence which loans are listed or which day they are filed under.
  */
 http.route({
   path: "/automation/overdue-loans",
-  method: "GET",
-  handler: signedHttpAction(async (ctx) => {
+  method: "POST",
+  handler: signedHttpAction(async (ctx, { rawBody }) => {
+    if (rawBody !== "") {
+      return jsonResponse(400, { error: "invalid request" });
+    }
     const result = await ctx.runMutation(internal.reminders.collectOverdue, {});
     return jsonResponse(200, result);
   }),

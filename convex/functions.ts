@@ -304,8 +304,8 @@ export function jsonResponse(status: number, body: unknown): Response {
  * What the signature does not cover is the path: it signs the timestamp and
  * the body. A captured request could therefore be replayed within five
  * minutes against another endpoint. That is why each endpoint validates its
- * body strictly (a body valid for one is not valid for another), why the
- * write endpoints are idempotent, and why there is only one GET.
+ * body strictly (a body valid for one is not valid for another) and why the
+ * endpoints are idempotent.
  */
 export function signedHttpAction(
   handler: (ctx: ActionCtx, request: { rawBody: string }) => Promise<Response>,

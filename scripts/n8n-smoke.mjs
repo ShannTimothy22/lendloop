@@ -140,21 +140,28 @@ const convex = (path, method, headers, body) =>
   });
 
 const overdue = "/automation/overdue-loans";
-expectStatus("list overdue loans, unsigned", 401, (await convex(overdue, "GET", {})).status);
+expectStatus("list overdue loans, unsigned", 401, (await convex(overdue, "POST", {})).status);
 expectStatus(
   "list overdue loans, signed with the other direction's secret",
   401,
-  (await convex(overdue, "GET", signedHeaders(env.N8N_WEBHOOK_SECRET, nowSeconds(), ""))).status,
+  (await convex(overdue, "POST", signedHeaders(env.N8N_WEBHOOK_SECRET, nowSeconds(), ""))).status,
 );
 expectStatus(
   "list overdue loans, timestamp six minutes old",
   401,
-  (await convex(overdue, "GET", signedHeaders(env.CONVEX_HTTP_SECRET, nowSeconds() - 360, ""))).status,
+  (await convex(overdue, "POST", signedHeaders(env.CONVEX_HTTP_SECRET, nowSeconds() - 360, ""))).status,
+);
+// The endpoint writes, so it is a POST. A GET, even correctly signed, finds
+// no endpoint.
+expectStatus(
+  "list overdue loans with a GET, correctly signed",
+  404,
+  (await convex(overdue, "GET", signedHeaders(env.CONVEX_HTTP_SECRET, nowSeconds(), ""))).status,
 );
 {
   const response = await convex(
     overdue,
-    "GET",
+    "POST",
     signedHeaders(env.CONVEX_HTTP_SECRET, nowSeconds(), ""),
   );
   let extra = "";

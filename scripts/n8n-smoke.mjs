@@ -8,8 +8,9 @@
 //
 // It then checks the other direction, the Convex HTTP endpoints that n8n
 // calls: unsigned and wrongly signed requests must get 401, a correctly
-// signed one must be accepted. Those checks read the list of overdue loans
-// (only its size is printed) and write nothing.
+// signed one must be accepted, and a correctly signed one replayed to a
+// different endpoint must get 401 too. Those checks read the list of overdue
+// loans (only its size is printed) and write nothing.
 //
 //   npm run n8n:smoke                 against http://localhost:5678
 //   npm run n8n:smoke -- --tunnel     through the public tunnel and gateway
@@ -41,8 +42,25 @@ const sample = JSON.stringify({
 });
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
-const sign = (key, timestamp, body) =>
-  createHmac("sha256", key).update(`${timestamp}.${body}`).digest("hex");
+
+// signature = hex( HMAC-SHA256( key, timestamp.method.path.body ) ), the
+// third implementation of convex/hmac.ts (after the workflows' own). `target`
+// is the method and path the signature is MADE FOR, which for the replay
+// checks below is deliberately not where the request is then sent.
+const sign = (key, timestamp, target, body) =>
+  createHmac("sha256", key)
+    .update(`${timestamp}.${target.method}.${target.path}.${body}`)
+    .digest("hex");
+const signedHeaders = (key, timestamp, target, body) => ({
+  "x-lendloop-timestamp": String(timestamp),
+  "x-lendloop-signature": sign(key, timestamp, target, body),
+});
+/** How requests were signed before the method and path were included. */
+const oldStyleHeaders = (key, timestamp, body) => ({
+  "x-lendloop-timestamp": String(timestamp),
+  "x-lendloop-signature": createHmac("sha256", key).update(`${timestamp}.${body}`).digest("hex"),
+});
+const POST = (path) => ({ method: "POST", path });
 
 async function post(body, headers) {
   const response = await fetch(url, {
@@ -52,10 +70,6 @@ async function post(body, headers) {
   });
   return response.status;
 }
-const signedHeaders = (key, timestamp, body) => ({
-  "x-lendloop-timestamp": String(timestamp),
-  "x-lendloop-signature": sign(key, timestamp, body),
-});
 
 async function inboxCount() {
   const response = await fetch(`${MAILPIT}/api/v1/messages?limit=1`);
@@ -79,40 +93,59 @@ async function check(label, expectedStatus, expectedNewMail, send) {
 
 console.log(`Posting to ${url}\n`);
 const now = nowSeconds();
+const webhook = POST(WEBHOOK_PATH);
 
-await check("valid signature", 200, 1, () =>
-  post(sample, signedHeaders(secret, now, sample)),
-);
-// What a retry looks like: the sender did not get our answer and sends the
-// same event again, freshly signed. It is accepted, and not emailed twice.
-await check("the same event again (a retry)", 200, 0, () =>
-  post(sample, signedHeaders(secret, nowSeconds(), sample)),
-);
-await check("and a third time, byte for byte (a replay)", 200, 0, () =>
-  post(sample, signedHeaders(secret, now, sample)),
-);
+// The refusals come first, while the event is still new to the workflow: if
+// one of them were wrongly accepted, it would show as an email, not as a
+// harmless "already sent".
 await check("wrong secret", 401, 0, () =>
-  post(sample, signedHeaders("x".repeat(64), now, sample)),
+  post(sample, signedHeaders("x".repeat(64), now, webhook, sample)),
 );
 await check("body changed after signing", 401, 0, () =>
   post(
     sample.replace("smoke@lendloop.invalid", "attacker@lendloop.invalid"),
-    signedHeaders(secret, now, sample),
+    signedHeaders(secret, now, webhook, sample),
   ),
 );
 await check("timestamp six minutes old", 401, 0, () =>
-  post(sample, signedHeaders(secret, now - 360, sample)),
+  post(sample, signedHeaders(secret, now - 360, webhook, sample)),
 );
 await check("timestamp ten minutes ahead", 401, 0, () =>
-  post(sample, signedHeaders(secret, now + 600, sample)),
+  post(sample, signedHeaders(secret, now + 600, webhook, sample)),
 );
 await check("fresh timestamp on an old signature", 401, 0, () =>
   post(sample, {
     "x-lendloop-timestamp": String(now),
-    "x-lendloop-signature": sign(secret, now - 3600, sample),
+    "x-lendloop-signature": sign(secret, now - 3600, webhook, sample),
   }),
 );
 await check("no signature headers", 401, 0, () => post(sample, {}));
+// The signature names the endpoint. One made, with the right secret, for a
+// different path or method is not valid here.
+await check("valid signature made for another path, replayed here", 401, 0, () =>
+  post(sample, signedHeaders(secret, now, POST("/webhook/some-other-workflow"), sample)),
+);
+await check("valid signature made for a Convex endpoint, replayed here", 401, 0, () =>
+  post(sample, signedHeaders(secret, now, POST("/automation/reminder-result"), sample)),
+);
+await check("valid signature made for another method", 401, 0, () =>
+  post(sample, signedHeaders(secret, now, { method: "GET", path: WEBHOOK_PATH }, sample)),
+);
+await check("signed the old way, without method and path", 401, 0, () =>
+  post(sample, oldStyleHeaders(secret, now, sample)),
+);
+
+await check("valid signature", 200, 1, () =>
+  post(sample, signedHeaders(secret, now, webhook, sample)),
+);
+// What a retry looks like: the sender did not get our answer and sends the
+// same event again, freshly signed. It is accepted, and not emailed twice.
+await check("the same event again (a retry)", 200, 0, () =>
+  post(sample, signedHeaders(secret, nowSeconds(), webhook, sample)),
+);
+await check("and a third time, byte for byte (a replay)", 200, 0, () =>
+  post(sample, signedHeaders(secret, now, webhook, sample)),
+);
 
 // ---------------------------------------------------------------------------
 // n8n -> Convex: the signed HTTP endpoints
@@ -138,32 +171,40 @@ const convex = (path, method, headers, body) =>
     headers: { "content-type": "application/json", ...headers },
     ...(body === undefined ? {} : { body }),
   });
+/** Headers for a request to Convex, correctly signed for `target` right now. */
+const forConvex = (target, body, key = env.CONVEX_HTTP_SECRET, at = nowSeconds()) =>
+  signedHeaders(key, at, target, body);
 
 const overdue = "/automation/overdue-loans";
+const result = "/automation/reminder-result";
+const errors = "/automation/workflow-error";
+
 expectStatus("list overdue loans, unsigned", 401, (await convex(overdue, "POST", {})).status);
 expectStatus(
   "list overdue loans, signed with the other direction's secret",
   401,
-  (await convex(overdue, "POST", signedHeaders(env.N8N_WEBHOOK_SECRET, nowSeconds(), ""))).status,
+  (await convex(overdue, "POST", forConvex(POST(overdue), "", env.N8N_WEBHOOK_SECRET))).status,
 );
 expectStatus(
   "list overdue loans, timestamp six minutes old",
   401,
-  (await convex(overdue, "POST", signedHeaders(env.CONVEX_HTTP_SECRET, nowSeconds() - 360, ""))).status,
+  (
+    await convex(
+      overdue,
+      "POST",
+      forConvex(POST(overdue), "", env.CONVEX_HTTP_SECRET, nowSeconds() - 360),
+    )
+  ).status,
 );
-// The endpoint writes, so it is a POST. A GET, even correctly signed, finds
-// no endpoint.
+// The endpoint writes, so it is a POST. A GET, even correctly signed as a
+// GET, finds no endpoint.
 expectStatus(
   "list overdue loans with a GET, correctly signed",
   404,
-  (await convex(overdue, "GET", signedHeaders(env.CONVEX_HTTP_SECRET, nowSeconds(), ""))).status,
+  (await convex(overdue, "GET", forConvex({ method: "GET", path: overdue }, ""))).status,
 );
 {
-  const response = await convex(
-    overdue,
-    "POST",
-    signedHeaders(env.CONVEX_HTTP_SECRET, nowSeconds(), ""),
-  );
+  const response = await convex(overdue, "POST", forConvex(POST(overdue), ""));
   let extra = "";
   if (response.status === 200) {
     const { reminderDate, loans } = await response.json();
@@ -179,7 +220,6 @@ const bogus = JSON.stringify({
   reminderDate: new Date().toISOString().slice(0, 10),
   status: "sent",
 });
-const result = "/automation/reminder-result";
 expectStatus("report a result, unsigned", 401, (await convex(result, "POST", {}, bogus)).status);
 expectStatus(
   "report a result, body changed after signing",
@@ -188,7 +228,7 @@ expectStatus(
     await convex(
       result,
       "POST",
-      signedHeaders(env.CONVEX_HTTP_SECRET, nowSeconds(), bogus),
+      forConvex(POST(result), bogus),
       bogus.replace("sent", "failed"),
     )
   ).status,
@@ -196,26 +236,29 @@ expectStatus(
 expectStatus(
   "report a result for a loan that does not exist, correctly signed",
   404,
-  (await convex(result, "POST", signedHeaders(env.CONVEX_HTTP_SECRET, nowSeconds(), bogus), bogus))
-    .status,
+  (await convex(result, "POST", forConvex(POST(result), bogus), bogus)).status,
 );
 
 // A failed-run report that is signed but malformed: the signature is
 // accepted, the content is refused, and nothing is recorded.
 const badReport = JSON.stringify({ workflowId: "smoke:test" });
-const errors = "/automation/workflow-error";
 expectStatus("report a failed run, unsigned", 401, (await convex(errors, "POST", {}, badReport)).status);
 expectStatus(
   "report a failed run, signed with the other direction's secret",
   401,
-  (await convex(errors, "POST", signedHeaders(env.N8N_WEBHOOK_SECRET, nowSeconds(), badReport), badReport))
-    .status,
+  (
+    await convex(
+      errors,
+      "POST",
+      forConvex(POST(errors), badReport, env.N8N_WEBHOOK_SECRET),
+      badReport,
+    )
+  ).status,
 );
 expectStatus(
   "report a failed run, correctly signed but malformed",
   400,
-  (await convex(errors, "POST", signedHeaders(env.CONVEX_HTTP_SECRET, nowSeconds(), badReport), badReport))
-    .status,
+  (await convex(errors, "POST", forConvex(POST(errors), badReport), badReport)).status,
 );
 // A complete report whose event id is not a notification's id (here, a
 // reminder's key): refused as a whole, so again nothing is recorded.
@@ -229,8 +272,65 @@ const wrongEvent = JSON.stringify({
 expectStatus(
   "report a failed run naming something that is not a notification, correctly signed",
   400,
-  (await convex(errors, "POST", signedHeaders(env.CONVEX_HTTP_SECRET, nowSeconds(), wrongEvent), wrongEvent))
-    .status,
+  (await convex(errors, "POST", forConvex(POST(errors), wrongEvent), wrongEvent)).status,
+);
+
+// The signature names the endpoint: a correctly signed request is refused
+// everywhere except where it was addressed. The first line of each pair
+// shows the request is good where it belongs (it gets past the signature
+// check and is answered on its content); the others replay those very
+// headers somewhere else.
+{
+  const headers = forConvex(POST(result), bogus);
+  expectStatus(
+    "a reminder result, where it was signed for (signature accepted, loan unknown)",
+    404,
+    (await convex(result, "POST", headers, bogus)).status,
+  );
+  expectStatus(
+    "the same signed request replayed to the failed-run endpoint",
+    401,
+    (await convex(errors, "POST", headers, bogus)).status,
+  );
+  expectStatus(
+    "the same signed request replayed to the overdue-loans endpoint",
+    401,
+    (await convex(overdue, "POST", headers, bogus)).status,
+  );
+}
+{
+  const headers = forConvex(POST(errors), badReport);
+  expectStatus(
+    "a failed-run report replayed to the reminder-result endpoint",
+    401,
+    (await convex(result, "POST", headers, badReport)).status,
+  );
+}
+{
+  // The list request has no body; it is bound to its endpoint all the same.
+  const headers = forConvex(POST(overdue), "");
+  expectStatus(
+    "the list request (no body) replayed to the reminder-result endpoint",
+    401,
+    (await convex(result, "POST", headers)).status,
+  );
+}
+expectStatus(
+  "signed the old way, without method and path",
+  401,
+  (
+    await convex(
+      result,
+      "POST",
+      oldStyleHeaders(env.CONVEX_HTTP_SECRET, nowSeconds(), bogus),
+      bogus,
+    )
+  ).status,
+);
+expectStatus(
+  "correctly signed, with a query string added",
+  401,
+  (await convex(`${result}?status=failed`, "POST", forConvex(POST(result), bogus), bogus)).status,
 );
 
 if (results.includes(false)) {

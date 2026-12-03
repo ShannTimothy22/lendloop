@@ -318,8 +318,13 @@ describe("the request-notification workflow verifies before it acts", () => {
     ).toBe(200);
   });
 
-  test("the check uses HMAC-SHA256 over timestamp.rawBody, a constant-time compare and both time limits", () => {
+  test("the check uses HMAC-SHA256 over timestamp.method.path.rawBody, a constant-time compare and both time limits", () => {
     const code: string = node("Verify signature and timestamp").parameters.jsCode;
+
+    // Its own method and path are constants of the node, not something read
+    // from the request: the check is "was this signed for ME".
+    expect(code).toContain(".update(timestamp + '.' + METHOD + '.' + PATH + '.')");
+    expect(code).not.toMatch(/webhookUrl|headers\[['"](host|x-forwarded)/i);
 
     expect(code).toContain("$env.N8N_WEBHOOK_SECRET");
     expect(code).toContain("createHmac('sha256', secret)");
@@ -375,7 +380,9 @@ describe("the overdue-reminder workflow", () => {
     expect(fetchList.parameters.method).toBe("POST");
     expect(fetchList.parameters.sendBody ?? false).toBe(false);
     // What is signed is the empty body that is sent.
-    expect(node("Sign the request").parameters.jsCode).toContain("sign('')");
+    expect(node("Sign the request").parameters.jsCode).toContain(
+      "sign('POST', '/automation/overdue-loans', '')",
+    );
   });
 
   test("every request to Convex is signed with this direction's secret, read by name", () => {
@@ -386,7 +393,9 @@ describe("the overdue-reminder workflow", () => {
       // Not the secret of the other direction.
       expect(code, name).not.toContain("N8N_WEBHOOK_SECRET");
       expect(code, name).toContain("createHmac('sha256', secret)");
-      expect(code, name).toContain("timestamp + '.' + rawBody");
+      expect(code, name).toContain("timestamp + '.' + method + '.' + path + '.' + rawBody");
+      // The address is built from the same path that is signed.
+      expect(code, name).toContain("url: base + path");
       // Refuses to send a signed request over plain http to another machine.
       expect(code, name).toMatch(/https:/);
     }
@@ -416,7 +425,7 @@ describe("the overdue-reminder workflow", () => {
       const code: string = node(name).parameters.jsCode;
       // One JSON.stringify, whose result is both signed and sent.
       expect(code.match(/JSON\.stringify\(/g)).toHaveLength(1);
-      expect(code).toContain("...sign(rawBody)");
+      expect(code).toContain("...sign('POST', '/automation/reminder-result', rawBody)");
       expect(code).toContain("loanId: loan.loanId");
       expect(code).toContain("reminderDate: loan.reminderDate");
     }
@@ -486,7 +495,8 @@ describe("the error workflow: no run fails silently", () => {
     expect(code).toContain("$env.CONVEX_HTTP_SECRET");
     expect(code).not.toContain("N8N_WEBHOOK_SECRET");
     expect(code).toContain("createHmac('sha256', secret)");
-    expect(code).toContain("timestamp + '.' + rawBody");
+    expect(code).toContain("timestamp + '.' + method + '.' + path + '.' + rawBody");
+    expect(code).toContain("url: base + path");
     expect(code.match(/JSON\.stringify\(/g)).toHaveLength(1);
     expect(node("Report failure to Convex").parameters).toMatchObject({
       method: "POST",

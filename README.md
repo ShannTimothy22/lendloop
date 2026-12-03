@@ -82,12 +82,14 @@ tunnel gets a new random address each time it starts.
 
 Other commands:
 
-- `npm run n8n:smoke` tests the workflow without Convex: one correctly signed
-  request must produce one email, and six forged, altered, stale or unsigned
-  ones must each get `401` and no email. It also sends the valid event two
-  more times and expects `200` with no second email. Then it checks the
-  Convex endpoints the same way (unsigned and wrongly signed requests get
-  `401`). Add `-- --tunnel` to go through the public address.
+- `npm run n8n:smoke` tests the workflow without Convex: ten forged, altered,
+  stale, unsigned or misaddressed requests must each get `401` and no email
+  (among them a valid signature made for another path or method), and one
+  correctly signed request must produce one email. It also sends the valid
+  event two more times and expects `200` with no second email. Then it checks
+  the Convex endpoints the same way: unsigned and wrongly signed requests get
+  `401`, and so does a correctly signed request replayed to a different
+  endpoint. Add `-- --tunnel` to go through the public address.
 - `npm run n8n:remind` runs the overdue-reminder workflow now instead of
   waiting for 08:00 UTC. To see a reminder, a loan has to be overdue: in the
   Convex dashboard (Data → `loans`), set an approved loan's `startDate` and
@@ -125,20 +127,32 @@ no "mark as handled" button.
 How it is secured:
 
 - **Signed requests, in both directions.** Every call between Convex and n8n
-  carries an HMAC-SHA256 signature over `timestamp + "." + body`. The
-  receiving side recomputes it, compares in constant time, and refuses
-  anything more than five minutes old. An invalid request gets `401` and
-  nothing happens. Each direction has its own secret (`N8N_WEBHOOK_SECRET` for
-  Convex → n8n, `CONVEX_HTTP_SECRET` for n8n → Convex), so one leaking does
-  not open the other.
+  carries an HMAC-SHA256 signature over
+  `timestamp + "." + method + "." + path + "." + body`. The receiving side
+  recomputes it, compares in constant time, and refuses anything more than
+  five minutes old. An invalid request gets `401` and nothing happens. Each
+  direction has its own secret (`N8N_WEBHOOK_SECRET` for Convex → n8n,
+  `CONVEX_HTTP_SECRET` for n8n → Convex), so one leaking does not open the
+  other.
+- **A signature is good for one endpoint.** Because the method and the path
+  are signed, a request captured on its way to one endpoint is refused at
+  every other. The receiver uses the method and path it was actually called
+  at (in n8n, the ones its webhook is served at), not anything the request
+  says about itself. A reverse proxy in front of either side must therefore
+  not rewrite paths. Convex also refuses any request with a query string,
+  since that would travel outside the signature.
 - **No unauthenticated endpoint.** Convex's HTTP endpoints
-  (`POST /automation/overdue-loans`, `POST /automation/reminder-result`) can
-  only be defined through one wrapper that verifies the signature before the
-  handler runs; a lint rule and a test enforce that. The same goes for
-  `POST /automation/workflow-error`.
+  (`POST /automation/overdue-loans`, `POST /automation/reminder-result`,
+  `POST /automation/workflow-error`) can only be defined through one wrapper
+  that verifies the signature before the handler runs; a lint rule and a test
+  enforce that.
+- **Nothing that writes is a GET.** Asking for the overdue loans also records
+  which borrowers could not be reminded, so it is a POST, with no body.
 - **Idempotent write-backs.** A reminder result is stored under loan id +
   date, so n8n retrying a report never creates a second record, and a loan
-  already reminded today is not listed again.
+  already reminded today is not listed again. This is also what makes the one
+  replay the signature cannot stop, the same request to the same endpoint
+  within five minutes, harmless.
 - **Secrets stay out of the repo.** `npm run n8n:setup` generates them and
   writes them to `n8n/.env` (gitignored) and to the Convex deployment's
   environment variables, nowhere else. The workflow files refer to them by

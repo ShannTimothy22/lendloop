@@ -124,7 +124,7 @@ describe("what the error workflow sends to Convex", () => {
     expect(signed.timestamp).toMatch(/^\d{10}$/);
     expect(signed.signature).toBe(
       createHmac("sha256", SECRET)
-        .update(`${signed.timestamp}.${signed.rawBody}`)
+        .update(`${signed.timestamp}.POST./automation/workflow-error.${signed.rawBody}`)
         .digest("hex"),
     );
   });

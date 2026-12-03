@@ -27,7 +27,7 @@ import {
   internalQuery,
   type MutationCtx,
 } from "./_generated/server";
-import { MIN_SECRET_LENGTH, signRequest } from "./hmac";
+import { MIN_SECRET_LENGTH, isSignablePath, signRequest } from "./hmac";
 import type { LoanActor, LoanStatus } from "./loanStatus";
 import { loanActorValidator, notificationTypeValidator } from "./schema";
 
@@ -236,7 +236,10 @@ export const prepare = internalQuery({
  * still checked, because the request carries a person's email address:
  *   - it must be https, so the address and the signature are not readable in
  *     transit. Plain http is allowed only to this machine (a local n8n);
- *   - it must not embed credentials, which would end up in logs.
+ *   - it must not embed credentials, which would end up in logs;
+ *   - its path must be one that can be signed (the signature covers the
+ *     path, see convex/hmac.ts), and it must have no query string, which
+ *     would travel outside the signature.
  */
 function usableWebhookUrl(value: string): string | null {
   let url: URL;
@@ -249,6 +252,9 @@ function usableWebhookUrl(value: string): string | null {
   const schemeOk =
     url.protocol === "https:" || (url.protocol === "http:" && isLocal);
   if (!schemeOk || url.username !== "" || url.password !== "") {
+    return null;
+  }
+  if (!isSignablePath(url.pathname) || url.search !== "" || url.hash !== "") {
     return null;
   }
   return url.toString();
@@ -375,12 +381,19 @@ async function attemptDelivery(
   return await postSigned(config, JSON.stringify(prepared.payload));
 }
 
-/** Signs one body and POSTs it to n8n. */
+/**
+ * Signs one body and POSTs it to n8n. The signature names the method and the
+ * path of the webhook, so it is good for that workflow's webhook only.
+ */
 async function postSigned(
   config: { url: string; secret: string },
   rawBody: string,
 ): Promise<Outcome> {
-  const signature = await signRequest(config.secret, rawBody, Date.now());
+  const signature = await signRequest(
+    config.secret,
+    { method: "POST", path: new URL(config.url).pathname, rawBody },
+    Date.now(),
+  );
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);

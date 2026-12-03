@@ -16,16 +16,34 @@ const CONVEX_HTTP_SECRET = "n8n-to-convex-".padEnd(48, "b");
 const NOW = Date.UTC(2026, 5, 15, 12); // ms
 const NOW_SECONDS = NOW / 1000;
 const BODY = JSON.stringify({ event: "request_created", loanId: "abc123" });
+// Where the request is going. Both are part of what is signed.
+const METHOD = "POST";
+const PATH = "/webhook/lendloop-loan-events";
 
-/** A correctly signed request, made "now". */
-async function signed(body = BODY, secret = N8N_WEBHOOK_SECRET, nowMs = NOW) {
-  const headers = await signRequest(secret, body, nowMs);
-  return { secret, rawBody: body, headers: new Headers(headers), nowMs: NOW };
+/** A correctly signed request, made "now", as the receiver sees it. */
+async function signed(
+  body = BODY,
+  secret = N8N_WEBHOOK_SECRET,
+  nowMs = NOW,
+  target: { method: string; path: string } = { method: METHOD, path: PATH },
+) {
+  const headers = await signRequest(secret, { ...target, rawBody: body }, nowMs);
+  return {
+    secret,
+    ...target,
+    rawBody: body,
+    headers: new Headers(headers),
+    nowMs: NOW,
+  };
 }
 
 describe("signRequest", () => {
   test("produces the two headers: a Unix timestamp in seconds and a hex HMAC-SHA256", async () => {
-    const headers = await signRequest(N8N_WEBHOOK_SECRET, BODY, NOW);
+    const headers = await signRequest(
+      N8N_WEBHOOK_SECRET,
+      { method: METHOD, path: PATH, rawBody: BODY },
+      NOW,
+    );
 
     expect(Object.keys(headers).sort()).toEqual(
       [SIGNATURE_HEADER, TIMESTAMP_HEADER].sort(),
@@ -34,28 +52,34 @@ describe("signRequest", () => {
     expect(headers[SIGNATURE_HEADER]).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  test("the signature is HMAC-SHA256(secret, timestamp + '.' + rawBody), as any other implementation computes it", async () => {
-    const headers = await signRequest(N8N_WEBHOOK_SECRET, BODY, NOW);
+  test("the signature is HMAC-SHA256(secret, timestamp.method.path.rawBody), as any other implementation computes it", async () => {
+    const headers = await signRequest(
+      N8N_WEBHOOK_SECRET,
+      { method: METHOD, path: PATH, rawBody: BODY },
+      NOW,
+    );
 
     // Node's own crypto, which is what the n8n side uses. If these two ever
     // disagree, the two ends cannot talk to each other.
     const expected = createHmac("sha256", N8N_WEBHOOK_SECRET)
-      .update(`${NOW_SECONDS}.${BODY}`)
+      .update(`${NOW_SECONDS}.POST./webhook/lendloop-loan-events.${BODY}`)
       .digest("hex");
     expect(headers[SIGNATURE_HEADER]).toBe(expected);
   });
 
   test("refuses to sign with a missing or short secret", async () => {
-    await expect(signRequest("", BODY, NOW)).rejects.toThrow(/secret/i);
-    await expect(signRequest("short", BODY, NOW)).rejects.toThrow(/secret/i);
+    const request = { method: METHOD, path: PATH, rawBody: BODY };
+
+    await expect(signRequest("", request, NOW)).rejects.toThrow(/secret/i);
+    await expect(signRequest("short", request, NOW)).rejects.toThrow(/secret/i);
     await expect(
-      signRequest(undefined as unknown as string, BODY, NOW),
+      signRequest(undefined as unknown as string, request, NOW),
     ).rejects.toThrow(/secret/i);
   });
 });
 
 describe("verifyRequest accepts", () => {
-  test("a request signed with the same secret, body and a current timestamp", async () => {
+  test("a request signed with the same secret, method, path, body and a current timestamp", async () => {
     expect(await verifyRequest(await signed())).toEqual({ ok: true });
   });
 
@@ -65,7 +89,7 @@ describe("verifyRequest accepts", () => {
     expect(await verifyRequest(await signed(body))).toEqual({ ok: true });
   });
 
-  test("an empty body, which a GET request has", async () => {
+  test("an empty body, which the overdue-loans request has", async () => {
     expect(await verifyRequest(await signed(""))).toEqual({ ok: true });
   });
 
@@ -79,6 +103,118 @@ describe("verifyRequest accepts", () => {
       NOW + MAX_FUTURE_SKEW_SECONDS * 1000,
     );
     expect(await verifyRequest(ahead)).toEqual({ ok: true });
+  });
+});
+
+describe("the signature is bound to where the request is going", () => {
+  const RESULT = "/automation/reminder-result";
+
+  test("a valid signature replayed to another path is refused", async () => {
+    const captured = await signed(BODY, CONVEX_HTTP_SECRET, NOW, {
+      method: "POST",
+      path: RESULT,
+    });
+    expect(await verifyRequest(captured)).toEqual({ ok: true });
+
+    for (const elsewhere of [
+      "/automation/workflow-error",
+      "/automation/overdue-loans",
+      "/automation/reminder-result/", // a trailing slash is another path
+      "/automation/reminder-resul", // so is a prefix
+      "/automation/Reminder-Result", // and another spelling
+      "/",
+    ]) {
+      expect(
+        await verifyRequest({ ...captured, path: elsewhere }),
+        elsewhere,
+      ).toEqual({ ok: false, reason: "BAD_SIGNATURE" });
+    }
+  });
+
+  test("a request with no body is bound too: the two empty-bodied calls cannot stand in for each other", async () => {
+    const list = await signed("", CONVEX_HTTP_SECRET, NOW, {
+      method: "POST",
+      path: "/automation/overdue-loans",
+    });
+
+    expect(await verifyRequest({ ...list, path: RESULT })).toEqual({
+      ok: false,
+      reason: "BAD_SIGNATURE",
+    });
+  });
+
+  test("a valid signature replayed with another method is refused", async () => {
+    const captured = await signed();
+
+    for (const method of ["GET", "PUT", "DELETE", "PATCH"]) {
+      expect(await verifyRequest({ ...captured, method }), method).toEqual({
+        ok: false,
+        reason: "BAD_SIGNATURE",
+      });
+    }
+  });
+
+  test("a signature made the old way, over timestamp and body only, is refused", async () => {
+    const request = await signed();
+    const old = createHmac("sha256", N8N_WEBHOOK_SECRET)
+      .update(`${NOW_SECONDS}.${BODY}`)
+      .digest("hex");
+    const headers = new Headers(request.headers);
+    headers.set(SIGNATURE_HEADER, old);
+
+    expect(await verifyRequest({ ...request, headers })).toEqual({
+      ok: false,
+      reason: "BAD_SIGNATURE",
+    });
+  });
+
+  // The four parts are joined with dots. If a method or a path could itself
+  // contain a dot, two different requests could produce the same signed text
+  // (path "/a" + body ".b" reads the same as path "/a." + body "b"). So
+  // neither may: the method is capital letters, the path is letters, digits,
+  // "/", "_" and "-". Then the text can only be taken apart one way.
+  describe("the signed text can be read only one way", () => {
+    const unsignable: [string, { method: string; path: string }][] = [
+      ["a dot in the path", { method: "POST", path: "/automation/a.b" }],
+      ["a path ending in a dot", { method: "POST", path: "/a." }],
+      ["a query string", { method: "POST", path: "/automation/x?y=1" }],
+      ["a percent escape", { method: "POST", path: "/automation/%2e" }],
+      ["a path that does not start with /", { method: "POST", path: "automation/x" }],
+      ["an empty path", { method: "POST", path: "" }],
+      ["a full URL as the path", { method: "POST", path: "https://example.test/x" }],
+      ["white space in the path", { method: "POST", path: "/a b" }],
+      ["a lower-case method", { method: "post", path: PATH }],
+      ["a dot in the method", { method: "PO.ST", path: PATH }],
+      ["an empty method", { method: "", path: PATH }],
+    ];
+
+    test.each(unsignable)("%s cannot be signed", async (_label, target) => {
+      await expect(
+        signRequest(N8N_WEBHOOK_SECRET, { ...target, rawBody: BODY }, NOW),
+      ).rejects.toThrow(/method|path/i);
+    });
+
+    test.each(unsignable)("%s is refused on arrival, before any signature is compared", async (_label, target) => {
+      const request = await signed();
+
+      expect(await verifyRequest({ ...request, ...target })).toEqual({
+        ok: false,
+        reason: "BAD_TARGET",
+      });
+    });
+
+    test("so the same bytes cannot be claimed for two different requests", async () => {
+      // What an attacker would need: sign (path "/a", body ".b") and present
+      // it as (path "/a.", body "b"). The second half cannot be verified.
+      const captured = await signed(".b", N8N_WEBHOOK_SECRET, NOW, {
+        method: "POST",
+        path: "/a",
+      });
+
+      expect(
+        await verifyRequest({ ...captured, path: "/a.", rawBody: "b" }),
+      ).toEqual({ ok: false, reason: "BAD_TARGET" });
+    });
   });
 });
 

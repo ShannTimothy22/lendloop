@@ -1,5 +1,6 @@
 // n8n -> Convex: the signed HTTP endpoints the overdue-reminder workflow uses.
 // Requests are made the way n8n makes them, over HTTP, through the router.
+import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -46,7 +47,7 @@ async function signed(
   const method = options.method ?? "POST";
   const headers = await signRequest(
     options.secret ?? CONVEX_HTTP_SECRET,
-    body,
+    { method, path, rawBody: body },
     options.signedAtMs ?? Date.now(),
   );
   return await t.fetch(path, {
@@ -112,8 +113,8 @@ describe("a request that is not correctly signed is refused before the handler r
   /** Every way of getting it wrong, for both routes. */
   async function badRequests(t: T, loanId: Id<"loans">) {
     const body = validBody(loanId);
-    const good = await signRequest(CONVEX_HTTP_SECRET, body, Date.now());
-    const goodList = await signRequest(CONVEX_HTTP_SECRET, "", Date.now());
+    const good = await signRequest(CONVEX_HTTP_SECRET, { method: "POST", path: RESULT, rawBody: body }, Date.now());
+    const goodList = await signRequest(CONVEX_HTTP_SECRET, { method: "POST", path: OVERDUE, rawBody: "" }, Date.now());
     const post = (headers: Record<string, string>, sentBody = body) =>
       t.fetch(RESULT, { method: "POST", headers, body: sentBody });
     const list = (headers: Record<string, string>) =>
@@ -126,21 +127,21 @@ describe("a request that is not correctly signed is refused before the handler r
       "list, timestamp header only": () =>
         list({ [TIMESTAMP_HEADER]: goodList[TIMESTAMP_HEADER] }),
       "list, signed with the other direction's secret": async () =>
-        list(await signRequest(N8N_WEBHOOK_SECRET, "", Date.now())),
+        list(await signRequest(N8N_WEBHOOK_SECRET, { method: "POST", path: OVERDUE, rawBody: "" }, Date.now())),
       "list, six minutes old": async () =>
-        list(await signRequest(CONVEX_HTTP_SECRET, "", Date.now() - 6 * 60_000)),
+        list(await signRequest(CONVEX_HTTP_SECRET, { method: "POST", path: OVERDUE, rawBody: "" }, Date.now() - 6 * 60_000)),
       "list, ten minutes in the future": async () =>
-        list(await signRequest(CONVEX_HTTP_SECRET, "", Date.now() + 10 * 60_000)),
+        list(await signRequest(CONVEX_HTTP_SECRET, { method: "POST", path: OVERDUE, rawBody: "" }, Date.now() + 10 * 60_000)),
       "list, a result's signature reused": () => list(good),
       "result, no signature headers": () => post({}),
       "result, signed with the other direction's secret": async () =>
-        post(await signRequest(N8N_WEBHOOK_SECRET, body, Date.now())),
+        post(await signRequest(N8N_WEBHOOK_SECRET, { method: "POST", path: RESULT, rawBody: body }, Date.now())),
       "result, body changed after signing": () =>
         post(good, body.replace('"sent"', '"failed"')),
       "result, six minutes old": async () =>
-        post(await signRequest(CONVEX_HTTP_SECRET, body, Date.now() - 6 * 60_000)),
+        post(await signRequest(CONVEX_HTTP_SECRET, { method: "POST", path: RESULT, rawBody: body }, Date.now() - 6 * 60_000)),
       "result, fresh timestamp on an old signature": async () => {
-        const old = await signRequest(CONVEX_HTTP_SECRET, body, Date.now() - 3_600_000);
+        const old = await signRequest(CONVEX_HTTP_SECRET, { method: "POST", path: RESULT, rawBody: body }, Date.now() - 3_600_000);
         return post({ ...old, [TIMESTAMP_HEADER]: good[TIMESTAMP_HEADER] });
       },
       "result, a garbage signature": () =>
@@ -167,6 +168,95 @@ describe("a request that is not correctly signed is refused before the handler r
     expect(await reminderEvents(t)).toEqual([]);
   });
 
+  test("a valid signature replayed to another endpoint is refused: it is bound to the method and the path", async () => {
+    const { t, loanId } = await drillOverdue();
+    await t.finishAllScheduledFunctions(() => {});
+    const ERROR = "/automation/workflow-error";
+    const body = validBody(loanId);
+    const send = (path: string, headers: Record<string, string>, sentBody: string) =>
+      t.fetch(path, {
+        method: "POST",
+        headers,
+        ...(sentBody === "" ? {} : { body: sentBody }),
+      });
+    const refused = async (response: Response, label: string) => {
+      expect(response.status, label).toBe(401);
+      expect(await response.text(), label).toBe('{"error":"unauthorized"}');
+    };
+
+    // A genuine, fresh request for the reminder-result endpoint is accepted
+    // there...
+    const forResult = await signRequest(
+      CONVEX_HTTP_SECRET,
+      { method: "POST", path: RESULT, rawBody: body },
+      Date.now(),
+    );
+    expect((await send(RESULT, forResult, body)).status).toBe(200);
+    // ...and nowhere else, byte for byte.
+    await refused(await send(ERROR, forResult, body), "result -> workflow-error");
+    await refused(await send(OVERDUE, forResult, body), "result -> overdue-loans");
+
+    // The list request has no body at all; it is bound just the same.
+    const forList = await signRequest(
+      CONVEX_HTTP_SECRET,
+      { method: "POST", path: OVERDUE, rawBody: "" },
+      Date.now(),
+    );
+    await refused(await send(RESULT, forList, ""), "list -> reminder-result");
+    await refused(await send(ERROR, forList, ""), "list -> workflow-error");
+
+    // And the other way round: something signed for the error endpoint
+    // cannot be presented as a reminder result, even with a body that
+    // endpoint would accept.
+    const forError = await signRequest(
+      CONVEX_HTTP_SECRET,
+      { method: "POST", path: ERROR, rawBody: body },
+      Date.now(),
+    );
+    await refused(await send(RESULT, forError, body), "workflow-error -> result");
+
+    // Only the one genuine request left a trace.
+    const recorded = await events(t);
+    expect(recorded.filter((e) => e.type === "overdue_reminder")).toHaveLength(1);
+    expect(recorded.filter((e) => e.type === "workflow_error")).toEqual([]);
+  });
+
+  test("a signature made the old way, over timestamp and body only, is refused", async () => {
+    const { t, loanId } = await drillOverdue();
+    const body = validBody(loanId);
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const oldStyle = createHmac("sha256", CONVEX_HTTP_SECRET)
+      .update(`${timestamp}.${body}`)
+      .digest("hex");
+
+    const response = await t.fetch(RESULT, {
+      method: "POST",
+      headers: { [TIMESTAMP_HEADER]: timestamp, [SIGNATURE_HEADER]: oldStyle },
+      body,
+    });
+
+    expect(response.status).toBe(401);
+    expect(await reminderEvents(t)).toEqual([]);
+  });
+
+  test("a query string is refused: nothing unsigned rides along with a signed request", async () => {
+    const { t, loanId } = await drillOverdue();
+    const body = validBody(loanId);
+    // The path is right and so is the signature; the extra part is not
+    // covered by it, and no endpoint takes one.
+    const headers = await signRequest(
+      CONVEX_HTTP_SECRET,
+      { method: "POST", path: RESULT, rawBody: body },
+      Date.now(),
+    );
+
+    for (const extra of ["?status=failed", "?", "?loanId=x&reminderDate=y"]) {
+      const response = await t.fetch(RESULT + extra, { method: "POST", headers, body });
+      expect(response.status, extra).toBe(401);
+    }
+    expect(await reminderEvents(t)).toEqual([]);
+  });
+
   test("with no secret configured on the deployment, nothing gets in", async () => {
     const { t, loanId } = await drillOverdue();
 
@@ -178,10 +268,7 @@ describe("a request that is not correctly signed is refused before the handler r
         (await signed(t, RESULT, { body: validBody(loanId) })).status,
       ).toBe(401);
       // ...and "signed" with the same empty or weak value it has.
-      const weak = await signRequest(
-        unset.padEnd(32, "x"),
-        "",
-        Date.now(),
+      const weak = await signRequest(unset.padEnd(32, "x"), { method: "POST", path: OVERDUE, rawBody: "" }, Date.now(),
       );
       expect(
         (await t.fetch(OVERDUE, { method: "POST", headers: weak })).status,
@@ -468,7 +555,7 @@ describe("POST /automation/reminder-result", () => {
   test("the same body replayed byte for byte also creates no second record", async () => {
     const { t, loanId } = await drillOverdue();
     const body = JSON.stringify({ loanId, reminderDate: "2026-06-20", status: "sent" });
-    const headers = await signRequest(CONVEX_HTTP_SECRET, body, Date.now());
+    const headers = await signRequest(CONVEX_HTTP_SECRET, { method: "POST", path: RESULT, rawBody: body }, Date.now());
     const replay = () => t.fetch(RESULT, { method: "POST", headers, body });
 
     expect((await replay()).status).toBe(200);

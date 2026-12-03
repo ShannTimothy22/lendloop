@@ -16,6 +16,8 @@ import {
 
 const WEBHOOK_URL = "https://n8n.example.test/webhook/lendloop-loan-events";
 const SECRET = "test-webhook-secret-".padEnd(48, "s");
+/** What the receiving workflow knows about itself: it serves this, by POST. */
+const WEBHOOK_TARGET = { method: "POST", path: "/webhook/lendloop-loan-events" };
 
 type SentRequest = { url: string; init: RequestInit };
 let sent: SentRequest[];
@@ -115,6 +117,7 @@ describe("what is sent", () => {
     expect(
       await verifyRequest({
         secret: SECRET,
+        ...WEBHOOK_TARGET,
         rawBody: init.body as string,
         headers,
         nowMs: Date.now(),
@@ -122,6 +125,32 @@ describe("what is sent", () => {
     ).toEqual({ ok: true });
     // And it is not followed to another address if the receiver redirects.
     expect(init.redirect).toBe("manual");
+  });
+
+  test("the signature is bound to POST and to the webhook's own path: it is valid nowhere else", async () => {
+    await requested();
+    const { init } = sent[0];
+    const captured = {
+      secret: SECRET,
+      rawBody: init.body as string,
+      headers: new Headers(init.headers),
+      nowMs: Date.now(),
+    };
+
+    expect(init.method).toBe("POST");
+    expect(await verifyRequest({ ...captured, ...WEBHOOK_TARGET })).toEqual({ ok: true });
+    // Another workflow's webhook on the same n8n, or another method.
+    for (const elsewhere of [
+      { method: "POST", path: "/webhook/some-other-workflow" },
+      { method: "POST", path: "/webhook-test/lendloop-loan-events" },
+      { method: "POST", path: "/automation/reminder-result" },
+      { method: "GET", path: WEBHOOK_TARGET.path },
+    ]) {
+      expect(
+        await verifyRequest({ ...captured, ...elsewhere }),
+        JSON.stringify(elsewhere),
+      ).toEqual({ ok: false, reason: "BAD_SIGNATURE" });
+    }
   });
 });
 
@@ -386,6 +415,7 @@ describe("a failed notification never undoes the loan action", () => {
       expect(
         await verifyRequest({
           secret: SECRET,
+          ...WEBHOOK_TARGET,
           rawBody: request.init.body as string,
           headers: new Headers(request.init.headers),
           nowMs: attemptTimes[i],
@@ -492,6 +522,7 @@ describe("each event has an id the receiver can use to drop duplicates", () => {
     expect(
       await verifyRequest({
         secret: SECRET,
+        ...WEBHOOK_TARGET,
         rawBody: tampered,
         headers: new Headers(last.init.headers),
         nowMs: Date.now(),
@@ -550,6 +581,10 @@ describe("configuration fails closed", () => {
     ["plain http to another machine", { N8N_WEBHOOK_URL: "http://n8n.example.test/webhook/x" }],
     ["a non-http scheme", { N8N_WEBHOOK_URL: "ftp://n8n.example.test/x" }],
     ["a URL with credentials in it", { N8N_WEBHOOK_URL: "https://user:pass@n8n.example.test/x" }],
+    // The path is signed, and only a plain path can be (see convex/hmac.ts).
+    ["a path that cannot be signed", { N8N_WEBHOOK_URL: "https://n8n.example.test/webhook/a.b" }],
+    // A query string would travel unsigned.
+    ["a URL with a query string", { N8N_WEBHOOK_URL: "https://n8n.example.test/webhook/x?token=1" }],
   ])("%s: failed as INVALID_CONFIG, nothing sent, not retried", async (_label, env) => {
     const { t } = await requestWith(env);
 
@@ -651,6 +686,7 @@ describe("notifications:ping, the connection test", () => {
     expect(
       await verifyRequest({
         secret: SECRET,
+        ...WEBHOOK_TARGET,
         rawBody: sent[0].init.body as string,
         headers: new Headers(sent[0].init.headers),
         nowMs: Date.now(),

@@ -301,11 +301,17 @@ export function jsonResponse(status: number, body: unknown): Response {
  *     leak of one secret does not compromise the other direction.
  *   - If the secret is not configured, verifyRequest refuses everything.
  *
- * What the signature does not cover is the path: it signs the timestamp and
- * the body. A captured request could therefore be replayed within five
- * minutes against another endpoint. That is why each endpoint validates its
- * body strictly (a body valid for one is not valid for another) and why the
- * endpoints are idempotent.
+ *   - The signature covers the method and the path as well as the body, and
+ *     they are taken here from the request itself (request.method and the
+ *     path of request.url, as Convex received it). A request captured on its
+ *     way to one endpoint is therefore refused at every other one.
+ *   - A query string is refused. It is not part of the signed path, no
+ *     endpoint takes one, and the handler is only ever given the body, so
+ *     nothing unsigned can reach it.
+ *
+ * What remains possible is replaying a captured request to the SAME endpoint
+ * within five minutes. That is why every endpoint is idempotent, and why each
+ * still validates its body strictly.
  */
 export function signedHttpAction(
   handler: (ctx: ActionCtx, request: { rawBody: string }) => Promise<Response>,
@@ -315,12 +321,19 @@ export function signedHttpAction(
     if (rawBody.length > MAX_HTTP_BODY_CHARS) {
       return jsonResponse(413, { error: "payload too large" });
     }
-    const verdict = await verifyRequest({
-      secret: process.env.CONVEX_HTTP_SECRET ?? "",
-      rawBody,
-      headers: request.headers,
-      nowMs: Date.now(),
-    });
+    const url = new URL(request.url);
+    const verdict =
+      // Any "?" at all, even with nothing after it.
+      request.url.includes("?")
+        ? ({ ok: false, reason: "UNSIGNED_QUERY" } as const)
+        : await verifyRequest({
+            secret: process.env.CONVEX_HTTP_SECRET ?? "",
+            method: request.method,
+            path: url.pathname,
+            rawBody,
+            headers: request.headers,
+            nowMs: Date.now(),
+          });
     if (!verdict.ok) {
       console.warn(`Refused an HTTP request: ${verdict.reason}`);
       return jsonResponse(401, { error: "unauthorized" });

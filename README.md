@@ -246,15 +246,15 @@ recorded as skipped (`NOT_CONFIGURED`).
 ## 4. Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
   B["Browser<br/>Next.js app"]
   C["Clerk<br/>sign-in, session token"]
   subgraph CX["Convex (cloud)"]
     F["Queries and mutations<br/>auth wrappers, loan state machine"]
-    H["HTTP endpoints<br/>signature checked first"]
     D[("users, tools, loans,<br/>automationEvents")]
+    H["HTTP endpoints<br/>signature checked first"]
     F --- D
-    H --- D
+    D --- H
   end
   subgraph DK["docker compose (local)"]
     T["Tunnel<br/>cloudflared"]
@@ -265,10 +265,10 @@ flowchart LR
     N -->|SMTP| M
   end
   B -->|sign in| C
-  B -->|"live queries + Clerk JWT"| F
-  F -.->|"verifies the JWT against Clerk's keys"| C
-  F -->|"signed POST: loan event"| T
-  N -->|"signed POST: overdue list, results, failed runs"| H
+  B -->|"live queries<br/>+ Clerk JWT"| F
+  C -.->|"public keys to<br/>verify the JWT"| F
+  F -->|"signed POST:<br/>loan event"| T
+  N -->|"signed POST: overdue list,<br/>results, failed runs"| H
 ```
 
 - **Next.js** only renders. It holds no business rules and no API routes;
